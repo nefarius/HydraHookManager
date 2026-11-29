@@ -2033,6 +2033,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
         try
         {
             ProcessInfo process = request.Process;
+            if (request.Kind == WatchRecoveryKind.ConflictingCopy)
+            {
+                ReportWatch(session, GothicLocksmithConflict, GothicLocksmithConflict, NotificationSeverity.Warning);
+                return;
+            }
+
+            if (session.Config.GothicLocksmithPath is not null)
+            {
+                // Use the same fresh module and process checks as a first load.
+                await LoadGothicLocksmithAsync(process, request.DllPath, session, automatic: true);
+                return;
+            }
+
             string name = Path.GetFileName(request.DllPath);
             if (process.CreationTime is long expected
                 && _processService.TryGetProcessCreationTime(process.Id, out long live)

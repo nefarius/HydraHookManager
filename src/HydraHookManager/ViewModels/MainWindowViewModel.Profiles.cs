@@ -88,6 +88,7 @@ public sealed partial class MainWindowViewModel
             entries.Add(new DllEntrySetting { Path = path });
         }
 
+        StopWatch();
         Settings.Profiles.Add(new InjectionProfile { Name = name, Dlls = entries, Watch = portable.Watch });
         ProfileNames.Add(name);
         ActiveProfileName = name;

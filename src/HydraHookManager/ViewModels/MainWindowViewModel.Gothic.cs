@@ -11,6 +11,7 @@ public sealed partial class MainWindowViewModel
     internal const string GothicExecutableName = "G1R-Win64-Shipping.exe";
     internal const string LocksmithDllName = "HydraHook-Locksmith.dll";
     private const string GothicTitle = "Gothic 1 Remake";
+    private const string GothicLocksmithConflict = "A different Locksmith DLL is already loaded. Eject it before loading this copy.";
 
     public string GothicExecutablePath => Settings.Gothic.ExecutablePath ?? "";
     public string GothicLocksmithPath
@@ -231,6 +232,12 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
+            if (WatchPolicy.HasDifferentCopy(scan.Modules, path))
+            {
+                Report(GothicLocksmithConflict);
+                return;
+            }
+
             foreach (LoadedModuleInfo loaded in scan.Modules)
             {
                 if (ModuleInspectionPolicy.SameModulePath(loaded.FullPath, path))
@@ -251,11 +258,6 @@ public sealed partial class MainWindowViewModel
                     return;
                 }
 
-                if (string.Equals(loaded.Name, LocksmithDllName, StringComparison.OrdinalIgnoreCase))
-                {
-                    Report("A different Locksmith DLL is already loaded. Eject it before loading this copy.");
-                    return;
-                }
             }
 
             InjectResult result = await _injectorService.InjectAsync(game.Id, is64Bit: true, [path]);

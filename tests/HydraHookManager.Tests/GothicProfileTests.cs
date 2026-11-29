@@ -90,10 +90,43 @@ public class GothicProfileTests
     }
 
     [Fact]
-    public void Import_selects_the_profile_without_arming_its_watch_or_overwriting_a_name()
+    public void Recovery_reports_conflict_once_and_keeps_attempts_for_after_it_clears()
+    {
+        ProcessInfo game = AddGame(12);
+        WatchSessionState watch = new(new WatchConfig { Target = Gothic, GothicLocksmithPath = Locksmith });
+        WatchPolicy.RememberManagedInjection(watch, game, [Locksmith]);
+        Dictionary<ProcessInstanceKey, ModuleScanResult> scans = new()
+        {
+            [game.InstanceKey] = new ModuleScanResult(ProcessAccessState.Accessible,
+                [new LoadedModuleInfo("HydraHook-Locksmith.dll", @"D:\Other\HydraHook-Locksmith.dll", 1, 1)], "D3D12")
+        };
+
+        WatchRecoveryRequest? conflict = WatchPolicy.EvaluateRecoveryTick([game], scans, watch, 100);
+        Assert.Equal(WatchRecoveryKind.ConflictingCopy, conflict?.Kind);
+        Assert.Equal(0, conflict?.Attempt);
+        Assert.Null(WatchPolicy.EvaluateRecoveryTick([game], scans, watch, 200));
+
+        scans[game.InstanceKey] = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D12");
+        Assert.Null(WatchPolicy.EvaluateRecoveryTick([game], scans, watch, 300));
+        WatchRecoveryRequest? retry = WatchPolicy.EvaluateRecoveryTick(
+            [game], scans, watch, 300 + WatchPolicy.RecoveryGraceMs);
+        Assert.Equal(WatchRecoveryKind.Reinject, retry?.Kind);
+        Assert.Equal(1, retry?.Attempt);
+    }
+
+    [Fact]
+    public async Task Import_selects_the_profile_and_stops_a_running_watch_without_overwriting_a_name()
     {
         _settings.Current.DemoToolsPath = @"C:\Demos";
+        _settings.Current.Gothic = new GothicProfileSettings
+        {
+            ExecutablePath = Gothic,
+            LocksmithPath = Locksmith,
+            RememberAutoLoad = true
+        };
         MainWindowViewModel viewModel = CreateViewModel();
+        await viewModel.RestoreGothicWatchAsync();
+        Assert.True(viewModel.IsWatchArmed);
         PortableProfile portable = new()
         {
             Version = 1,
@@ -104,6 +137,8 @@ public class GothicProfileTests
 
         viewModel.ImportPortableProfile(portable);
         viewModel.ImportPortableProfile(portable);
+        AddGame(12);
+        await viewModel.RefreshAsync();
 
         Assert.Equal("Demo FPS", viewModel.ActiveProfileName);
         Assert.Equal("Game.exe", viewModel.WatchTarget);
