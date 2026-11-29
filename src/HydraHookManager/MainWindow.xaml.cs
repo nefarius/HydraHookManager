@@ -81,7 +81,7 @@ public partial class MainWindow : FluentWindow
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
-        if (_viewModel.RememberGothicAutoLoad)
+        if (_profileToOpen is null && _viewModel.RememberGothicAutoLoad)
         {
             await _viewModel.RestoreGothicWatchAsync();
         }

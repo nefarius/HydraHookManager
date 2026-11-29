@@ -14,23 +14,37 @@ public sealed partial class MainWindowViewModel
 
     internal void RegisterDemoTools(string directory)
     {
+        string? previousDirectory = Settings.DemoToolsPath;
         Settings.DemoToolsPath = directory;
         Settings.DismissedDemoToolsPrompt = true;
         OnPropertyChanged(nameof(GothicLocksmithPath));
 
         const string profileName = "Demo tools";
-        if (FindProfile(profileName) is null)
+        InjectionProfile? existing = FindProfile(profileName);
+        if (existing is null)
         {
-            Settings.Profiles.Add(new InjectionProfile
-            {
-                Name = profileName,
-                Dlls = DemoToolsService.Tools.Values.Select(name => Path.Combine(directory, name))
-                    .Where(File.Exists).Select(path => new DllEntrySetting { Path = path, IsChecked = false }).ToList()
-            });
+            existing = new InjectionProfile { Name = profileName, Dlls = InstalledDemoEntries(directory) };
+            Settings.Profiles.Add(existing);
             ProfileNames.Add(profileName);
             if (DllItems.Count == 0 && ActiveProfileName is null)
             {
                 ActiveProfileName = profileName;
+            }
+        }
+        else if (previousDirectory is not null && existing.Dlls.All(entry =>
+                     ModuleInspectionPolicy.SameModulePath(entry.Path, Path.Combine(previousDirectory, Path.GetFileName(entry.Path)))))
+        {
+            var checkedTools = existing.Dlls.Where(entry => entry.IsChecked)
+                .Select(entry => Path.GetFileName(entry.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            existing.Dlls = InstalledDemoEntries(directory);
+            foreach (DllEntrySetting entry in existing.Dlls)
+            {
+                entry.IsChecked = checkedTools.Contains(Path.GetFileName(entry.Path));
+            }
+
+            if (string.Equals(ActiveProfileName, profileName, StringComparison.OrdinalIgnoreCase))
+            {
+                LoadProfile(existing);
             }
         }
 
@@ -41,6 +55,10 @@ public sealed partial class MainWindowViewModel
             : "Installed the demo tools. This HydraHook release does not include Locksmith yet.",
             NotificationSeverity.Success);
     }
+
+    private static List<DllEntrySetting> InstalledDemoEntries(string directory) =>
+        DemoToolsService.Tools.Values.Select(name => Path.Combine(directory, name)).Where(File.Exists)
+            .Select(path => new DllEntrySetting { Path = path, IsChecked = false }).ToList();
 
     internal void ImportPortableProfile(PortableProfile portable)
     {

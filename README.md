@@ -66,7 +66,7 @@ Windows GUI for injecting DLLs into, and ejecting them from, running processes. 
 
 ### Portable profiles
 
-Use **Import profile…** or open a `.hhprofile` file with `HydraHookManager.exe`. Manager previews the profile before saving it. After import, choose a running process or arm the watch yourself. A profile can reference locally available demo tools and an optional executable filename.
+Use **Import profile…** or open a `.hhprofile` file with `HydraHookManager.exe`. Manager previews the profile before saving it. A separate Manager instance opened by a profile file starts with its watch disarmed. After import, choose a running process or arm the watch yourself. A profile can reference locally available demo tools and an optional executable filename.
 
 ```json
 {
