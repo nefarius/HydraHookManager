@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -30,6 +32,10 @@ public partial class MainWindow : FluentWindow
     private readonly IModuleScannerService _moduleScanner;
     private readonly IContentDialogService _contentDialogService;
     private readonly DispatcherTimer _autoRefreshTimer;
+    private readonly DemoToolsService _demoTools;
+    private readonly INotificationService _notifications;
+    private string? _profileToOpen;
+    private bool _downloadingDemoTools;
     private WindowState _lastWindowState = WindowState.Normal;
     private double _requestedDllPaneHeight = WindowPlacementPolicy.DefaultDllPaneHeight;
     private double _appliedDllPaneHeight = WindowPlacementPolicy.DefaultDllPaneHeight;
@@ -38,11 +44,15 @@ public partial class MainWindow : FluentWindow
         MainWindowViewModel viewModel,
         IModuleScannerService moduleScanner,
         ISnackbarService snackbarService,
-        IContentDialogService contentDialogService)
+        IContentDialogService contentDialogService,
+        DemoToolsService demoTools,
+        INotificationService notifications)
     {
         _viewModel = viewModel;
         _moduleScanner = moduleScanner;
         _contentDialogService = contentDialogService;
+        _demoTools = demoTools;
+        _notifications = notifications;
         DataContext = viewModel;
 
         InitializeComponent();
@@ -71,9 +81,29 @@ public partial class MainWindow : FluentWindow
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
-        await _viewModel.RefreshAsync();
-        await _viewModel.CheckForUpdatesAsync(manual: false);
+        if (_profileToOpen is null && _viewModel.RememberGothicAutoLoad)
+        {
+            await _viewModel.RestoreGothicWatchAsync();
+        }
+
+        if (!_viewModel.IsWatchArmed)
+        {
+            await _viewModel.RefreshAsync();
+        }
+
         UpdateAutoRefreshTimer();
+        if (!_viewModel.Settings.DismissedDemoToolsPrompt)
+        {
+            await ShowDemoToolsPromptAsync();
+        }
+
+        if (_profileToOpen is string profilePath)
+        {
+            _profileToOpen = null;
+            await ConfirmProfileImportAsync(profilePath);
+        }
+
+        await _viewModel.CheckForUpdatesAsync(manual: false);
     }
 
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
@@ -466,6 +496,132 @@ public partial class MainWindow : FluentWindow
         }
 
         e.Handled = true;
+    }
+
+    internal void OpenProfileOnLoad(string path)
+    {
+        _profileToOpen = path;
+    }
+
+    private async Task ShowDemoToolsPromptAsync()
+    {
+        ContentDialogResult result = await _contentDialogService.ShowSimpleDialogAsync(
+            new SimpleContentDialogCreateOptions
+            {
+                Title = "Get the HydraHook demo tools",
+                Content = "Download the official signed x64 samples to use with Manager.",
+                PrimaryButtonText = "Download demo tools",
+                CloseButtonText = "Don’t show again"
+            });
+        if (result == ContentDialogResult.Primary)
+        {
+            await DownloadDemoToolsAsync();
+        }
+        else
+        {
+            _viewModel.DismissDemoToolsPrompt();
+        }
+    }
+
+    private async void DownloadDemoTools_Click(object sender, RoutedEventArgs e)
+    {
+        await DownloadDemoToolsAsync();
+    }
+
+    private async Task DownloadDemoToolsAsync()
+    {
+        if (_downloadingDemoTools)
+        {
+            return;
+        }
+
+        _downloadingDemoTools = true;
+        DemoToolsButton.IsEnabled = false;
+        _notifications.Show("Demo tools", "Downloading the official HydraHook samples…", NotificationSeverity.Info);
+        try
+        {
+            _viewModel.RegisterDemoTools(await _demoTools.DownloadAsync());
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException or InvalidDataException)
+        {
+            _notifications.Show("Demo tools download failed", ex.Message, NotificationSeverity.Error);
+        }
+        finally
+        {
+            DemoToolsButton.IsEnabled = true;
+            _downloadingDemoTools = false;
+        }
+    }
+
+    private async void ImportProfile_Click(object sender, RoutedEventArgs e)
+    {
+        OpenFileDialog dialog = new()
+        {
+            Filter = "HydraHook Manager profiles (*.hhprofile)|*.hhprofile",
+            Title = "Import a HydraHook Manager profile"
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            await ConfirmProfileImportAsync(dialog.FileName);
+        }
+    }
+
+    private async Task ConfirmProfileImportAsync(string path)
+    {
+        try
+        {
+            PortableProfile profile = PortableProfile.Read(path);
+            string tools = string.Join(", ", profile.Tools.Select(tool => DemoToolsService.Tools[tool]));
+            string watch = profile.Watch is WatchConfig config
+                ? $"{Environment.NewLine}Watch target when armed: {config.Target}"
+                : "";
+            ContentDialogResult result = await _contentDialogService.ShowSimpleDialogAsync(
+                new SimpleContentDialogCreateOptions
+                {
+                    Title = "Import profile",
+                    Content = $"“{profile.Name.Trim()}”{Environment.NewLine}{tools}{watch}",
+                    PrimaryButtonText = "Import",
+                    CloseButtonText = "Cancel"
+                });
+            if (result == ContentDialogResult.Primary)
+            {
+                _viewModel.ImportPortableProfile(profile);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidDataException)
+        {
+            _notifications.Show("Import profile failed", ex.Message, NotificationSeverity.Error);
+        }
+    }
+
+    private void ChooseGothicExecutable_Click(object sender, RoutedEventArgs e)
+    {
+        OpenFileDialog dialog = new()
+        {
+            Title = "Choose the Gothic 1 Remake executable",
+            Filter = "Gothic 1 Remake (G1R-Win64-Shipping.exe)|G1R-Win64-Shipping.exe",
+            FileName = MainWindowViewModel.GothicExecutableName
+        };
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            _viewModel.SetGothicExecutable(dialog.FileName);
+        }
+    }
+
+    private void ChooseGothicLocksmith_Click(object sender, RoutedEventArgs e)
+    {
+        OpenFileDialog dialog = new()
+        {
+            Title = "Choose the Locksmith DLL",
+            Filter = "Locksmith (HydraHook-Locksmith.dll)|HydraHook-Locksmith.dll",
+            FileName = MainWindowViewModel.LocksmithDllName
+        };
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            _viewModel.SetGothicLocksmith(dialog.FileName);
+        }
     }
 
     private void AddDllButton_Click(object sender, RoutedEventArgs e)

@@ -33,6 +33,8 @@ public sealed class WatchManagedDll
 
     public bool UserEjected { get; set; }
 
+    public bool ReportedConflictingCopy { get; set; }
+
     public int Attempts { get; set; }
 
     public long? DegradedSinceTicks { get; set; }
@@ -51,7 +53,8 @@ public sealed class WatchManagedInstance
 public enum WatchRecoveryKind
 {
     Rehook,
-    Reinject
+    Reinject,
+    ConflictingCopy
 }
 
 public readonly record struct WatchRecoveryRequest(
@@ -211,6 +214,13 @@ public static class WatchPolicy
         return ready;
     }
 
+    internal static bool HasDifferentCopy(IReadOnlyList<LoadedModuleInfo> modules, string path)
+    {
+        string name = Path.GetFileName(path);
+        return modules.Any(module => string.Equals(module.Name, name, StringComparison.OrdinalIgnoreCase)
+            && !ModuleInspectionPolicy.SameModulePath(module.FullPath, path));
+    }
+
     public static void RememberManagedInjection(WatchSessionState session, ProcessInfo process, IReadOnlyList<string> dllPaths)
     {
         if (process.CreationTime is null)
@@ -310,9 +320,24 @@ public static class WatchPolicy
                 if (!TryGetRecovery(scan, dll.Path, out WatchRecoveryKind kind, out nuint moduleBase))
                 {
                     dll.DegradedSinceTicks = null;
+                    dll.ReportedConflictingCopy = false;
                     continue;
                 }
 
+                if (session.Config.GothicLocksmithPath is not null && HasDifferentCopy(scan.Modules, dll.Path))
+                {
+                    dll.DegradedSinceTicks = null;
+                    if (!dll.ReportedConflictingCopy)
+                    {
+                        dll.ReportedConflictingCopy = true;
+                        return new WatchRecoveryRequest(
+                            process, WatchRecoveryKind.ConflictingCopy, dll.Path, 0, dll.Attempts, MaxRecoveryAttempts);
+                    }
+
+                    continue;
+                }
+
+                dll.ReportedConflictingCopy = false;
                 long since = dll.DegradedSinceTicks ?? nowTicks;
                 dll.DegradedSinceTicks = since;
                 if (nowTicks - since < RecoveryGraceMs)

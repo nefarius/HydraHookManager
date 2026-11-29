@@ -89,6 +89,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(InjectCommand))]
     [NotifyCanExecuteChangedFor(nameof(EjectCommand))]
     [NotifyCanExecuteChangedFor(nameof(EjectDllCommand))]
+    [NotifyCanExecuteChangedFor(nameof(EnableGothicAutoLoadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LoadIntoCurrentGothicCommand))]
     private bool _isOperationRunning;
 
     [ObservableProperty]
@@ -152,6 +154,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _showInjectedOnly = settings.ShowInjectedOnly;
         _isAutoRefreshEnabled = settings.IsAutoRefreshEnabled;
         settings.Profiles ??= [];
+        settings.Gothic ??= new();
         ProfileNames.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasSavedProfiles));
         _suppressProfileApply = true;
         try
@@ -312,7 +315,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _suppressProfileApply = true;
         try
         {
-            DisarmWatch();
+            if (!IsGothicWatchSelected)
+            {
+                StopWatch();
+            }
             InjectionProfile? profile = FindProfile(value);
             if (profile is null)
             {
@@ -563,7 +569,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        DisarmWatch();
+        if (!IsGothicWatchSelected)
+        {
+            StopWatch();
+        }
+
         Settings.Profiles?.Remove(profile);
         for (int index = ProfileNames.Count - 1; index >= 0; index--)
         {
@@ -606,7 +616,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        DisarmWatch();
+        StopWatch();
         ApplyWatchFields(source);
         _pendingArm = source;
         _ = RunRefreshAsync(userInitiated: true);
@@ -614,6 +624,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     [RelayCommand]
     public void DisarmWatch()
+    {
+        if (IsGothicWatchSelected)
+        {
+            RememberGothicAutoLoad = false;
+        }
+
+        StopWatch();
+    }
+
+    private void StopWatch()
     {
         _armVersion++;
         _pendingArm = null;
@@ -1768,7 +1788,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             Target = source.Target?.Trim() ?? "",
             Trigger = Enum.IsDefined(source.Trigger) ? source.Trigger : WatchTrigger.WaitForWindow,
-            DelayMs = WatchPolicy.ClampDelayMs(source.DelayMs)
+            DelayMs = WatchPolicy.ClampDelayMs(source.DelayMs),
+            GothicLocksmithPath = source.GothicLocksmithPath
         };
     }
 
@@ -1794,7 +1815,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _watchSession = new WatchSessionState(armed);
         WatchPolicy.SeedExistingProcesses(_processes, _watchSession);
         IsWatchArmed = true;
-        WatchStatusText = DescribeArmedWatch();
+        WatchStatusText = armed.GothicLocksmithPath is not null
+            ? "Waiting for the next Gothic launch."
+            : DescribeArmedWatch();
         SaveSettings();
         if (armed.Trigger == WatchTrigger.WaitForDirect3D)
         {
@@ -1869,6 +1892,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IsOperationRunning = true;
         try
         {
+            if (session.Config.GothicLocksmithPath is string locksmith)
+            {
+                await LoadGothicLocksmithAsync(process, locksmith, session, automatic: true);
+                return;
+            }
+
             RefreshDllInspections();
             DllOperationSelection selection = DllSelectionPolicy.ResolveForOperation(
                 DllItems,
@@ -2004,6 +2033,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
         try
         {
             ProcessInfo process = request.Process;
+            if (request.Kind == WatchRecoveryKind.ConflictingCopy)
+            {
+                ReportWatch(session, GothicLocksmithConflict, GothicLocksmithConflict, NotificationSeverity.Warning);
+                return;
+            }
+
+            if (session.Config.GothicLocksmithPath is not null)
+            {
+                // Use the same fresh module and process checks as a first load.
+                await LoadGothicLocksmithAsync(process, request.DllPath, session, automatic: true);
+                return;
+            }
+
             string name = Path.GetFileName(request.DllPath);
             if (process.CreationTime is long expected
                 && _processService.TryGetProcessCreationTime(process.Id, out long live)

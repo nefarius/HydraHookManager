@@ -22,6 +22,12 @@ public sealed class AppSettings
 
     public string? ActiveProfileName { get; set; }
 
+    public GothicProfileSettings Gothic { get; set; } = new();
+
+    public string? DemoToolsPath { get; set; }
+
+    public bool DismissedDemoToolsPrompt { get; set; }
+
     public double? DllPaneHeight { get; set; }
 
     public string SortKey { get; set; } = "Name";
