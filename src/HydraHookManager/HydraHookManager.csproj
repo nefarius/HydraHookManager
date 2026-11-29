@@ -36,6 +36,11 @@
     </Content>
   </ItemGroup>
 
+  <ItemGroup Condition="Exists('Profiles/Gothic/HydraHook-Locksmith.dll')">
+    <Content Include="Profiles/Gothic/HydraHook-Locksmith.dll" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="CliWrap" />
     <PackageReference Include="CommunityToolkit.Mvvm" />

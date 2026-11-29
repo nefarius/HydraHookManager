@@ -24,6 +24,8 @@ public sealed class WatchConfig
     public WatchTrigger Trigger { get; set; } = WatchTrigger.WaitForWindow;
 
     public int DelayMs { get; set; }
+
+    internal string? GothicLocksmithPath { get; init; }
 }
 
 /// <summary>

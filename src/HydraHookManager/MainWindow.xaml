@@ -122,6 +122,33 @@
                                TextTrimming="CharacterEllipsis" />
                 </DockPanel>
             </Border>
+            <Expander Header="Gothic 1 Remake · Locksmith" Margin="0,0,0,8"
+                      SizeChanged="WatchBanner_SizeChanged">
+                <StackPanel Margin="8,8,8,0">
+                    <WrapPanel Margin="0,0,0,8">
+                        <ui:Button Content="Load into current game" Margin="0,0,8,4"
+                                   Command="{Binding LoadIntoCurrentGothicCommand}" />
+                        <ui:Button Content="Enable auto-load" Margin="0,0,12,4"
+                                   Command="{Binding EnableGothicAutoLoadCommand}" />
+                        <CheckBox Content="Remember auto-load" Margin="0,0,0,4" VerticalAlignment="Center"
+                                  ToolTip="Restore the Gothic watch when HydraHook Manager opens"
+                                  IsChecked="{Binding RememberGothicAutoLoad, Mode=TwoWay}" />
+                    </WrapPanel>
+                    <DockPanel Margin="0,0,0,4">
+                        <ui:Button DockPanel.Dock="Left" Content="Choose Gothic…" Margin="0,0,8,0"
+                                   Click="ChooseGothicExecutable_Click" />
+                        <TextBlock Text="{Binding GothicExecutablePath}"
+                                   ToolTip="{Binding GothicExecutablePath}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                    <DockPanel>
+                        <ui:Button DockPanel.Dock="Left" Content="Choose Locksmith…" Margin="0,0,8,0"
+                                   Click="ChooseGothicLocksmith_Click" />
+                        <TextBlock Text="{Binding GothicLocksmithPath}" ToolTip="{Binding GothicLocksmithPath}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                </StackPanel>
+            </Expander>
         </StackPanel>
 
         <!-- Process list: grows/shrinks with window resize, docked top and bottom -->
@@ -419,6 +446,10 @@
                                VerticalAlignment="Center" />
                 </DockPanel>
                 <DockPanel Grid.Row="1" Margin="0,0,0,8" LastChildFill="True" VerticalAlignment="Top">
+                    <ui:Button x:Name="DemoToolsButton" DockPanel.Dock="Right" Content="Download demo tools"
+                               Margin="8,0,0,0" Click="DownloadDemoTools_Click" />
+                    <ui:Button DockPanel.Dock="Right" Content="Import profile…"
+                               Margin="8,0,0,0" Click="ImportProfile_Click" />
                     <ui:Button DockPanel.Dock="Right"
                                Content="Watch..."
                                Margin="8,0,0,0"

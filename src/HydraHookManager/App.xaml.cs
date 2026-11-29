@@ -45,6 +45,11 @@ public partial class App : Application
 
         MainWindow window = _host.Services.GetRequiredService<MainWindow>();
         MainWindow = window;
+        if (e.Args.Length == 1 && string.Equals(Path.GetExtension(e.Args[0]), Models.PortableProfile.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            window.OpenProfileOnLoad(e.Args[0]);
+        }
+
         window.Show();
     }
 
@@ -60,6 +65,8 @@ public partial class App : Application
         services.AddSingleton<ISettingsService, JsonSettingsService>();
         services.AddSingleton<IElevationService, ElevationService>();
         services.AddSingleton<IUpdateCheckService, GitHubUpdateCheckService>();
+        services.AddSingleton<DemoToolsService>();
+        services.AddHttpClient(DemoToolsService.ClientName);
 
         services.AddSingleton<ISnackbarService, SnackbarService>();
         services.AddSingleton<IContentDialogService, ContentDialogService>();

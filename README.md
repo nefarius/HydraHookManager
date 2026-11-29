@@ -23,7 +23,7 @@ Windows GUI for injecting DLLs into, and ejecting them from, running processes. 
 - Injection marks that survive a manager restart. A verified mark means the DLL was seen loaded. A tracked mark means it is recorded in the ledger but the module list could not be read. Right-click a process to inject, eject, watch that executable, inspect loaded modules, bring its window forward, open the executable location, or copy the PID or path.
 - Named profiles store a DLL list, the check boxes, and an optional watch target. The manager loads the active profile on startup.
 - Watch & Auto-Inject follows one executable. The trigger is on launch, when a window opens, or when Direct3D loads, plus an optional delay from 0 to 30000 ms. Processes already running when you arm it are left alone. Each new instance, identified by PID and creation time, receives its first injection at most once. If that injected HydraHook DLL later stops on its own (`PostQuitMessage`) while it is still mapped, the watch signals it to rehook. If the DLL actually unloads, the watch loads it again. Each instance gets three attempts, with a short grace period and cooldown. A DLL you eject yourself is left alone. The watch stays armed for the next launch.
-- Auto-refresh about every 1.5 seconds while the window is open and not minimized. It pauses while the window is minimized and runs again when the window is activated or restored. While a watch is armed, refresh continues about every 0.75 seconds, including while the window is minimized. The Refresh button and F5 still refresh immediately. The manager always starts with the watch disarmed.
+- Auto-refresh about every 1.5 seconds while the window is open and not minimized. It pauses while the window is minimized and runs again when the window is activated or restored. While a watch is armed, refresh continues about every 0.75 seconds, including while the window is minimized. The Refresh button and F5 still refresh immediately. Ordinary watches start disarmed. The Gothic profile can restore its watch when you opt in.
 - If the selected process exits and a newer instance of the same executable starts before another process is selected, that instance is selected. This follows a process only when its creation time was known.
 - Inject and eject one or more DLLs via the bundled [nefarius/Injector](https://github.com/nefarius/Injector) v1.5.0; the matching x86 or x64 binary is picked from the target architecture.
 - DLL list is persisted between sessions, including which rows are checked. Add DLLs with a dialog or drag and drop. Each row shows the PE architecture, a warning when the file is missing or not a valid PE, and a Loaded mark when that DLL is loaded in the selected process.
@@ -40,7 +40,7 @@ Windows GUI for injecting DLLs into, and ejecting them from, running processes. 
 - Injection into protected or elevated processes requires running the manager elevated.
 - The injector does not bypass anti-cheat, protected processes or PPL.
 - Loaded-module scans use `PROCESS_VM_READ` and run for windowed, selected, and ledger-tracked processes. The Direct3D filter scans every process whose creation time is known. A watch set to wait for Direct3D also scans that executable when it has no window. Protected processes are not scanned. A non-elevated manager skips processes that already denied a limited query. A module scan can lag one refresh behind the process list.
-- Watch does not inject a process that is already running when you arm it, and it does not retry the first injection of an instance it already tried. Recovery of a DLL that this watch injected is limited to three attempts. Arming is not restored after a restart. A DLL built without the HydraHook status block can be reloaded after it unloads, but a pinned copy that stopped cannot be restarted from here.
+- Watch does not inject a process that is already running when you arm it, and it does not retry the first injection of an instance it already tried. Recovery of a DLL that this watch injected is limited to three attempts. Only the Gothic profile supports restoring a watch after restarting Manager. A DLL built without the HydraHook status block can be reloaded after it unloads, but a pinned copy that stopped cannot be restarted from here.
 - The process tree follows parent PIDs present in the current snapshot. A parent that has already exited is omitted. Auto-refresh polls that snapshot.
 - DLL architecture comes from the PE machine type (`x86`, `x64`, `ARM64`). A DLL whose machine type is something else is not sent to a process whose architecture is known. ARM64 processes are not a supported injection target; the host and bundled injector are x86 and x64 only.
 - Multi-monitor window placement is validated against the virtual screen bounds only.
@@ -58,9 +58,31 @@ Windows GUI for injecting DLLs into, and ejecting them from, running processes. 
 5. Select a process, add DLLs, click **Inject** (or **Eject** to unload them).
 6. Save a named profile to keep that DLL list. **Watch...** opens setup. Check at least one DLL, choose the executable and trigger, then click **Arm Watch**. Use **Stop** on the banner to disarm it.
 
+### Demo tools and Gothic 1 Remake
+
+- **Download demo tools** installs the latest official signed x64 HydraHook samples in Manager’s data directory. The first-run prompt can be dismissed permanently. The button stays available in the DLL pane. The `Demo tools` profile starts with every DLL unchecked.
+- Expand **Gothic 1 Remake · Locksmith** and select **Load into current game** to detect a running install. If Gothic is closed, use **Choose Gothic…** to point to its shipping executable. Signed x64 releases that include Locksmith provide the DLL through **Download demo tools**. You can also choose an existing x64 `HydraHook-Locksmith.dll`.
+- **Enable auto-load** watches future launches of the selected install. **Remember auto-load** restores that watch when Manager opens. The **Stop** button disarms the Gothic watch and clears that preference. Starting Gothic through Steam or GOG keeps its existing mod configuration. Manager stores its profile and downloads outside the game directory.
+
+### Portable profiles
+
+Use **Import profile…** or open a `.hhprofile` file with `HydraHookManager.exe`. Manager previews the profile before saving it. After import, choose a running process or arm the watch yourself. A profile can reference locally available demo tools and an optional executable filename.
+
+```json
+{
+  "version": 1,
+  "name": "FPS demo",
+  "tools": ["fps"],
+  "watch": { "target": "Game.exe", "trigger": "WaitForWindow", "delayMs": 0 }
+}
+```
+
+Tool IDs are `imgui`, `fps`, `directxtk`, `opencv`, and `locksmith`. `watch` is optional. Saved profile names must be unique.
+
 Data locations (`%LocalAppData%\HydraHookManager`):
 
-- `settings.json` - DLL list and check boxes, named profiles, the active profile, sort order, tree mode, auto-refresh, windowed, Direct3D, and injected filters, window placement, DLL pane height, update-check settings. A profile can store a watch target. Whether the watch is armed is not saved. Older files that only have `DllPaths` load with every DLL checked.
+- `settings.json` - DLL list and check boxes, named profiles, the active profile, sort order, tree mode, auto-refresh, windowed, Direct3D, and injected filters, window placement, DLL pane height, update-check settings. A profile can store a watch target. The Gothic profile can save consent to restore its watch. Older files that only have `DllPaths` load with every DLL checked.
+- `DemoTools/` - verified sample downloads, stored in separate directories so active DLLs can remain in use.
 - `state.json` - injected DLL ledger keyed by process id and creation time. It is separate from settings and is pruned when the process exits or the DLL is no longer loaded.
 - `Logs\` - Serilog rolling log files.
 
