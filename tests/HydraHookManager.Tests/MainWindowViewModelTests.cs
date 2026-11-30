@@ -1190,6 +1190,19 @@ public class MainWindowViewModelTests
         Assert.Equal(2, _settings.SaveCount);
     }
 
+    [Fact]
+    public void SaveSettings_warns_when_the_file_cannot_be_written()
+    {
+        _settings.SaveSucceeds = false;
+        MainWindowViewModel viewModel = CreateViewModel();
+
+        viewModel.SaveSettings();
+
+        Assert.Contains(_notifications.Messages, message =>
+            message.Title == "Settings"
+            && message.Message.Contains("Could not save settings", StringComparison.Ordinal));
+    }
+
     private sealed class ThrowingProcessService : IProcessService
     {
         public Task<IReadOnlyList<ProcessInfo>> GetProcessesAsync(CancellationToken cancellationToken = default)

@@ -82,7 +82,7 @@ Tool IDs are `imgui`, `fps`, `directxtk`, `opencv`, and `locksmith`. `watch` is 
 
 Data locations (`%LocalAppData%\HydraHookManager`):
 
-- `settings.json` - Processes-page DLL list and check boxes, named profiles, the selected profile, sort order, tree mode, auto-refresh, windowed, Direct3D, and injected filters, window placement, DLL pane height, update-check settings. A profile can store a watch target and **Remember auto-load**. Older files that only have `DllPaths` load with every DLL checked. A legacy `Gothic` object is migrated once into a normal profile and is omitted on the next save.
+- `settings.json` - Processes-page DLL list and check boxes, named profiles, the selected profile, sort order, tree mode, auto-refresh, windowed, Direct3D, and injected filters, window placement, DLL pane height, update-check settings. A profile can store a watch target and **Remember auto-load**. Older files that only have `DllPaths` load with every DLL checked. A legacy `Gothic` object is migrated once into a normal profile; **Remember auto-load** is not kept, so enable it again on the Profiles page if you still want it. The `Gothic` block is omitted on the next save, so an older Manager build will not restore that watch from the rewritten file.
 - `DemoTools/` - verified sample downloads, stored in separate directories so active DLLs can remain in use.
 - `state.json` - injected DLL ledger keyed by process id and creation time. It is separate from settings and is pruned when the process exits or the DLL is no longer loaded.
 - `Logs\` - Serilog rolling log files.

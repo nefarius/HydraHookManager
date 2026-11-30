@@ -29,7 +29,7 @@ public sealed class JsonSettingsService : ISettingsService
 
     public AppSettings Current => _current.Value;
 
-    public void Save()
+    public bool Save()
     {
         lock (_saveLock)
         {
@@ -56,10 +56,12 @@ public sealed class JsonSettingsService : ISettingsService
                 }
 
                 File.Move(temp, _path, overwrite: true);
+                return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 _logger?.LogWarning(ex, "Could not write settings to {Path}", _path);
+                return false;
             }
         }
     }

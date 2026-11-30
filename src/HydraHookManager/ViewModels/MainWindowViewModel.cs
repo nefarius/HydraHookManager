@@ -298,7 +298,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         settings.ShowInjectedOnly = ShowInjectedOnly;
         settings.IsAutoRefreshEnabled = IsAutoRefreshEnabled;
         settings.ActiveProfileName = string.IsNullOrWhiteSpace(ActiveProfileName) ? null : ActiveProfileName;
-        _settingsService.Save();
+        if (!_settingsService.Save())
+        {
+            _notifications.Show(
+                "Settings",
+                "Could not save settings. Remember auto-load and other changes may return after restart.",
+                NotificationSeverity.Warning);
+        }
     }
 
     [RelayCommand]

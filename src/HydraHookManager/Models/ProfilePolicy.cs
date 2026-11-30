@@ -67,8 +67,6 @@ public static class ProfilePolicy
 
         string? executable = ReadString(gothic, "ExecutablePath");
         string? locksmith = ReadString(gothic, "LocksmithPath");
-        bool remember = gothic.TryGetProperty("RememberAutoLoad", out JsonElement rememberNode)
-                        && rememberNode.ValueKind == JsonValueKind.True;
         if (string.IsNullOrWhiteSpace(executable) && string.IsNullOrWhiteSpace(locksmith))
         {
             return null;
@@ -83,7 +81,7 @@ public static class ProfilePolicy
             Watch = string.IsNullOrWhiteSpace(executable)
                 ? null
                 : new WatchConfig { Target = executable, Trigger = WatchTrigger.WaitForWindow },
-            RememberAutoLoad = remember && !string.IsNullOrWhiteSpace(executable) && !string.IsNullOrWhiteSpace(locksmith)
+            RememberAutoLoad = false
         };
         profiles.Add(profile);
         return profile;

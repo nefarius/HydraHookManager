@@ -178,9 +178,12 @@ internal sealed class FakeSettingsService : ISettingsService
 
     public int SaveCount { get; private set; }
 
-    public void Save()
+    public bool SaveSucceeds { get; set; } = true;
+
+    public bool Save()
     {
         SaveCount++;
+        return SaveSucceeds;
     }
 }
 

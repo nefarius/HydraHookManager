@@ -12,5 +12,6 @@ public interface ISettingsService
     /// <summary>
     ///     Writes <see cref="Current" /> atomically. Failures are logged and never thrown.
     /// </summary>
-    void Save();
+    /// <returns><see langword="true" /> when the file was written.</returns>
+    bool Save();
 }

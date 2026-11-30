@@ -208,7 +208,7 @@ public sealed class JsonSettingsServiceTests : IDisposable
         InjectionProfile gothic = Assert.Single(loaded.Profiles, profile => profile.Name.StartsWith("Gothic", StringComparison.Ordinal));
         Assert.Equal(@"D:\Steam\Gothic\G1R\Binaries\Win64\G1R-Win64-Shipping.exe", gothic.Watch!.Target);
         Assert.Equal(@"C:\Tools\HydraHook-Locksmith.dll", Assert.Single(gothic.Dlls).Path);
-        Assert.True(gothic.RememberAutoLoad);
+        Assert.False(gothic.RememberAutoLoad);
         Assert.False(loaded.Profiles.Single(profile => profile.Name == "Demo tools").RememberAutoLoad);
 
         JsonSettingsService writer = new(SettingsPath);
@@ -283,8 +283,10 @@ public sealed class JsonSettingsServiceTests : IDisposable
         Directory.CreateDirectory(SettingsPath);
         JsonSettingsService service = new(SettingsPath);
 
-        Exception? thrown = Record.Exception(service.Save);
+        bool saved = true;
+        Exception? thrown = Record.Exception(() => saved = service.Save());
 
         Assert.Null(thrown);
+        Assert.False(saved);
     }
 }
