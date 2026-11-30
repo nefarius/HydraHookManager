@@ -7,6 +7,7 @@
       xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
       d:DataContext="{d:DesignInstance Type=vm:MainWindowViewModel}"
+      ScrollViewer.CanContentScroll="False"
       mc:Ignorable="d">
     <Page.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
@@ -18,21 +19,28 @@
             <ColumnDefinition Width="*" MinWidth="360" />
         </Grid.ColumnDefinitions>
 
-        <ui:Card Grid.Column="0" Margin="0,0,8,0" Padding="12">
+        <ui:Card Grid.Column="0"
+                 Margin="0,0,12,0"
+                 Padding="16"
+                 VerticalAlignment="Stretch"
+                 VerticalContentAlignment="Stretch">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Text="Profiles" FontWeight="SemiBold" Margin="0,0,0,8" />
+                <TextBlock Grid.Row="0" Text="Profiles" FontWeight="SemiBold" Margin="0,0,0,10" />
                 <ListBox Grid.Row="1"
                          ItemsSource="{Binding ProfileItems}"
                          SelectedItem="{Binding SelectedProfileItem, Mode=TwoWay}"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                         ItemContainerStyle="{StaticResource ProfileListBoxItemStyle}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.ScrollUnit="Pixel">
                     <ListBox.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:ProfileListItem}">
-                            <StackPanel Margin="0,2">
+                            <StackPanel>
                                 <DockPanel LastChildFill="True">
                                     <TextBlock DockPanel.Dock="Right"
                                                Margin="8,0,0,0"
@@ -49,7 +57,7 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <StackPanel Grid.Row="2" Margin="0,8,0,0">
+                <StackPanel Grid.Row="2" Margin="0,12,0,0">
                     <ui:Button Content="New"
                                Icon="{ui:SymbolIcon Add24}"
                                HorizontalAlignment="Stretch"
@@ -73,7 +81,10 @@
                        Opacity="0.7"
                        Text="Create or import a profile to get started."
                        Visibility="{Binding HasSelectedProfile, Converter={StaticResource InverseBooleanToVisibility}}" />
-            <ui:Card Padding="12" Visibility="{Binding HasSelectedProfile, Converter={StaticResource BooleanToVisibility}}">
+            <ui:Card Padding="16"
+                     VerticalAlignment="Stretch"
+                     VerticalContentAlignment="Stretch"
+                     Visibility="{Binding HasSelectedProfile, Converter={StaticResource BooleanToVisibility}}">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -143,6 +154,8 @@
                                  ItemTemplate="{StaticResource DllRowTemplate}"
                                  ItemContainerStyle="{StaticResource DllListBoxItemStyle}"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.CanContentScroll="True"
+                                 VirtualizingPanel.ScrollUnit="Pixel"
                                  DragOver="DllListBox_DragOver"
                                  Drop="DllListBox_Drop" />
                         <StackPanel Grid.Row="2" Orientation="Horizontal">

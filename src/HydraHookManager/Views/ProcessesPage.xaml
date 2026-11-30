@@ -8,6 +8,7 @@
       xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
       d:DataContext="{d:DesignInstance Type=vm:MainWindowViewModel}"
+      ScrollViewer.CanContentScroll="False"
       mc:Ignorable="d">
     <Page.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
@@ -357,7 +358,7 @@
                       DragCompleted="DllPaneSplitter_DragCompleted"
                       KeyUp="DllPaneSplitter_KeyUp" />
 
-        <ui:Card Grid.Row="2" Padding="12" VerticalAlignment="Stretch">
+        <ui:Card Grid.Row="2" Padding="12" VerticalAlignment="Stretch" VerticalContentAlignment="Stretch">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
