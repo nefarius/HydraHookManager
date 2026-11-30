@@ -2113,9 +2113,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 : "The configured DLLs are already loaded.";
         }
 
+        string? stoppedNote = null;
         if (stopped.Count > 0)
         {
-            string stoppedNote = stopped.Count == 1
+            stoppedNote = stopped.Count == 1
                 ? $"{Path.GetFileName(stopped[0])} is mapped but its engine has stopped. Eject it before reloading."
                 : $"{stopped.Count} mapped DLLs have a stopped engine. Eject them before reloading.";
             messageText += Environment.NewLine + Environment.NewLine + stoppedNote;
@@ -2133,7 +2134,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             string status = automatic
                 ? $"Injected into {process.Name} ({process.Id}). Still watching."
                 : messageText;
-            Report(status, automatic ? status : messageText, NotificationSeverity.Success, TimeSpan.FromSeconds(4));
+            string notification = automatic && stoppedNote is not null
+                ? status + Environment.NewLine + Environment.NewLine + stoppedNote
+                : automatic ? status : messageText;
+            Report(status, notification, NotificationSeverity.Success, TimeSpan.FromSeconds(4));
             return;
         }
 

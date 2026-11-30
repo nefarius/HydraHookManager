@@ -1421,6 +1421,37 @@ public class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task Watch_auto_inject_reports_a_stopped_engine_when_another_dll_can_load()
+    {
+        MainWindowViewModel viewModel = await CreateLoadedViewModelAsync();
+        viewModel.AddDlls([@"C:\a.dll", @"C:\b.dll"]);
+        _modules.Result = new ModuleScanResult(
+            ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("a.dll", @"C:\a.dll", 0x1000, 4096)],
+            "D3D12",
+            new Dictionary<nuint, EngineStatusSnapshot>
+            {
+                [0x1000] = new(
+                    EngineLifecycleState.Stopped,
+                    EngineShutdownOrigin.PostQuitMessage,
+                    8,
+                    1,
+                    EngineStatusFlags.None,
+                    1)
+            });
+        viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\launchme.exe", Trigger = WatchTrigger.OnLaunch });
+        _processes.Processes.Add(TestData.Process(40, "launchme.exe", window: "Play", created: 9000, exePath: @"C:\Games\launchme.exe"));
+        _processes.LiveCreationTimes[40] = 9000;
+        await viewModel.RefreshAsync();
+
+        Assert.Equal([@"C:\b.dll"], Assert.Single(_injector.Calls).Dlls);
+        Assert.Contains("Still watching.", viewModel.WatchStatusText, StringComparison.Ordinal);
+        Assert.Contains(_notifications.Messages, message =>
+            message.Title == "Watch"
+            && message.Message.Contains("a.dll is mapped but its engine has stopped", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Watch_auto_inject_sends_only_the_dll_that_matches_the_new_process()
     {
         _dlls.Results[@"C:\x86.dll"] = new DllInspectionResult(DllFileStatus.Ok, DllArchitecture.X86);
