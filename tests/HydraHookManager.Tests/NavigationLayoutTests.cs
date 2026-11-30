@@ -2,6 +2,7 @@ using System.Net.Http;
 using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Navigation;
 using System.Windows.Threading;
@@ -26,10 +27,15 @@ public class NavigationLayoutTests
     {
         RunOnSta(() =>
         {
+            using HwndSource host = CreateHiddenHost(1000, 540);
             NavigationViewContentPresenter presenter = new();
+            host.RootVisual = presenter;
+
             Page defaultPage = new();
             NavigateAndPump(presenter, defaultPage);
+            Layout(presenter, 1000, 540);
             Assert.True(presenter.IsDynamicScrollViewerEnabled);
+            Assert.True(HasVisualDescendant<DynamicScrollViewer>(presenter));
 
             MainWindowViewModel viewModel = CreateViewModel();
             ProcessesPage processesPage = new(viewModel, new ContentDialogService());
@@ -43,10 +49,14 @@ public class NavigationLayoutTests
             Assert.False(ScrollViewer.GetCanContentScroll(profilesPage));
 
             NavigateAndPump(presenter, processesPage);
+            Layout(presenter, 1000, 540);
             Assert.False(presenter.IsDynamicScrollViewerEnabled);
+            Assert.False(HasVisualDescendant<DynamicScrollViewer>(presenter));
 
             NavigateAndPump(presenter, profilesPage);
+            Layout(presenter, 1000, 540);
             Assert.False(presenter.IsDynamicScrollViewerEnabled);
+            Assert.False(HasVisualDescendant<DynamicScrollViewer>(presenter));
 
             List<Card> processCards = [.. FindLogicalChildren<Card>(processesPage)];
             Assert.Equal(2, processCards.Count);
@@ -86,17 +96,15 @@ public class NavigationLayoutTests
             const double viewportWidth = 1000;
             const double viewportHeight = 540;
 
+            using HwndSource host = CreateHiddenHost((int)viewportWidth, (int)viewportHeight);
             NavigationViewContentPresenter presenter = new();
+            host.RootVisual = presenter;
+
             ProcessesPage page = new(viewModel, new ContentDialogService());
             NavigateAndPump(presenter, page);
+            Layout(presenter, viewportWidth, viewportHeight);
 
             Assert.False(presenter.IsDynamicScrollViewerEnabled);
-
-            presenter.ApplyTemplate();
-            presenter.Measure(new Size(viewportWidth, viewportHeight));
-            presenter.Arrange(new Rect(0, 0, viewportWidth, viewportHeight));
-            presenter.UpdateLayout();
-
             Assert.False(HasVisualDescendant<DynamicScrollViewer>(presenter));
             Assert.InRange(page.ActualHeight, 1, viewportHeight);
 
@@ -109,6 +117,28 @@ public class NavigationLayoutTests
                 Assert.InRange(bottom.Y, 1, viewportHeight);
             });
         });
+    }
+
+    private static HwndSource CreateHiddenHost(int width, int height)
+    {
+        return new HwndSource(new HwndSourceParameters("NavigationLayoutTests")
+        {
+            Width = width,
+            Height = height,
+            WindowStyle = 0
+        });
+    }
+
+    private static void Layout(FrameworkElement root, double width, double height)
+    {
+        root.Width = width;
+        root.Height = height;
+        root.ApplyTemplate();
+        root.Measure(new Size(width, height));
+        root.Arrange(new Rect(0, 0, width, height));
+        root.UpdateLayout();
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Loaded);
+        root.UpdateLayout();
     }
 
     private static MainWindowViewModel CreateViewModel(FakeProcessService? processes = null)
