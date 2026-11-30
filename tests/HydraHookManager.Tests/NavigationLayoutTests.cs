@@ -11,6 +11,7 @@ using HydraHookManager.Services;
 using HydraHookManager.ViewModels;
 using HydraHookManager.Views;
 using Wpf.Ui;
+using Wpf.Ui.Abstractions;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
 using Wpf.Ui.Markup;
@@ -162,6 +163,96 @@ public class NavigationLayoutTests
         });
     }
 
+    [Fact]
+    public void Snackbar_overlays_navigation_content_without_shifting_window_layout()
+    {
+        RunOnSta(() =>
+        {
+            const double windowWidth = 1120;
+            const double windowHeight = 640;
+
+            MainWindowViewModel viewModel = CreateViewModel();
+            SnackbarService snackbarService = new();
+            ContentDialogService dialogService = new();
+            ProcessesPage processesPage = new(viewModel, dialogService);
+            ProfilesPage profilesPage = new(
+                viewModel,
+                dialogService,
+                new DemoToolsService(new StubHttpClientFactory(), new FakeDllInspector()),
+                new FakeNotificationService());
+            StubPageProvider pageProvider = new(processesPage, profilesPage);
+
+            MainWindow window = new(
+                viewModel,
+                new FakeModuleScanner(),
+                snackbarService,
+                dialogService,
+                pageProvider,
+                profilesPage);
+
+            NavigationView rootNavigation = Assert.IsType<NavigationView>(window.FindName("RootNavigation"));
+            SnackbarPresenter presenter = Assert.IsType<SnackbarPresenter>(window.FindName("SnackbarPresenter"));
+            Grid overlayGrid = Assert.IsType<Grid>(rootNavigation.ContentOverlay);
+            Assert.True(overlayGrid.ClipToBounds);
+            Assert.Contains(presenter, overlayGrid.Children.OfType<SnackbarPresenter>());
+
+            Grid layoutGrid = Assert.IsType<Grid>(rootNavigation.Parent);
+            Assert.Equal(3, layoutGrid.RowDefinitions.Count);
+            Grid statusBar = Assert.Single(layoutGrid.Children.OfType<Grid>(), g => Grid.GetRow(g) == 2);
+
+            FrameworkElement content = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+            window.Content = null;
+            content.DataContext = viewModel;
+
+            using HwndSource host = CreateHiddenHost((int)windowWidth, (int)windowHeight);
+            try
+            {
+                host.RootVisual = content;
+                Layout(content, windowWidth, windowHeight);
+                Assert.True(rootNavigation.Navigate(typeof(ProcessesPage)));
+                Layout(content, windowWidth, windowHeight);
+
+                double navTopBefore = rootNavigation.TranslatePoint(new Point(0, 0), content).Y;
+                double navHeightBefore = rootNavigation.ActualHeight;
+                double statusTopBefore = statusBar.TranslatePoint(new Point(0, 0), content).Y;
+                double statusHeightBefore = statusBar.ActualHeight;
+                Assert.True(navHeightBefore > 0);
+                Assert.True(statusHeightBefore > 0);
+
+                snackbarService.Show(
+                    "Up to date",
+                    "You are running the latest release.",
+                    ControlAppearance.Success,
+                    null,
+                    TimeSpan.FromSeconds(5));
+                Layout(content, windowWidth, windowHeight);
+
+                Snackbar snackbar = Assert.IsType<Snackbar>(presenter.Content);
+                Assert.True(snackbar.IsShown);
+                Assert.True(snackbar.ActualHeight > 0);
+
+                double navTopAfter = rootNavigation.TranslatePoint(new Point(0, 0), content).Y;
+                double navHeightAfter = rootNavigation.ActualHeight;
+                double statusTopAfter = statusBar.TranslatePoint(new Point(0, 0), content).Y;
+                double statusHeightAfter = statusBar.ActualHeight;
+
+                Assert.Equal(navTopBefore, navTopAfter, precision: 1);
+                Assert.Equal(navHeightBefore, navHeightAfter, precision: 1);
+                Assert.Equal(statusTopBefore, statusTopAfter, precision: 1);
+                Assert.Equal(statusHeightBefore, statusHeightAfter, precision: 1);
+
+                Point snackbarTop = snackbar.TranslatePoint(new Point(0, 0), rootNavigation);
+                Point snackbarBottom = snackbar.TranslatePoint(new Point(0, snackbar.ActualHeight), rootNavigation);
+                Assert.InRange(snackbarTop.Y, 0, rootNavigation.ActualHeight);
+                Assert.InRange(snackbarBottom.Y, 1, rootNavigation.ActualHeight);
+            }
+            finally
+            {
+                host.RootVisual = null;
+            }
+        });
+    }
+
     private static HwndSource CreateHiddenHost(int width, int height)
     {
         return new HwndSource(new HwndSourceParameters("NavigationLayoutTests")
@@ -308,6 +399,11 @@ public class NavigationLayoutTests
         {
             try
             {
+                if (Application.Current is null)
+                {
+                    Application.ResourceAssembly = typeof(MainWindow).Assembly;
+                }
+
                 Application app = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new ThemesDictionary { Theme = ApplicationTheme.Dark });
                 app.Resources.MergedDictionaries.Add(new ControlsDictionary());
@@ -348,5 +444,23 @@ public class NavigationLayoutTests
     private sealed class StubHttpClientFactory : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new();
+    }
+
+    private sealed class StubPageProvider(ProcessesPage processesPage, ProfilesPage profilesPage) : INavigationViewPageProvider
+    {
+        public object? GetPage(Type pageType)
+        {
+            if (pageType == typeof(ProcessesPage))
+            {
+                return processesPage;
+            }
+
+            if (pageType == typeof(ProfilesPage))
+            {
+                return profilesPage;
+            }
+
+            return null;
+        }
     }
 }

@@ -33,7 +33,6 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <Border x:Name="WatchBanner"
@@ -79,6 +78,11 @@
                         </ui:NavigationViewItem.Icon>
                     </ui:NavigationViewItem>
                 </ui:NavigationView.MenuItems>
+                <ui:NavigationView.ContentOverlay>
+                    <Grid ClipToBounds="True">
+                        <ui:SnackbarPresenter x:Name="SnackbarPresenter" />
+                    </Grid>
+                </ui:NavigationView.ContentOverlay>
             </ui:NavigationView>
 
             <Grid Grid.Row="2" Margin="0,12,0,0">
@@ -106,8 +110,7 @@
                 </StackPanel>
             </Grid>
 
-            <ui:SnackbarPresenter x:Name="SnackbarPresenter" Grid.Row="3" />
-            <ui:ContentDialogHost x:Name="RootContentDialog" Grid.RowSpan="4" />
+            <ui:ContentDialogHost x:Name="RootContentDialog" Grid.RowSpan="3" />
         </Grid>
     </Grid>
 </ui:FluentWindow>
