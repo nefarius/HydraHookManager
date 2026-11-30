@@ -3,11 +3,63 @@
                     xmlns:models="clr-namespace:HydraHookManager.Models">
     <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
 
-    <!-- Extra right padding keeps architecture badges clear of the overlay scrollbar. -->
-    <Style x:Key="DllListBoxItemStyle" TargetType="ListBoxItem">
-        <Setter Property="Padding" Value="4,6,20,6" />
+    <ControlTemplate x:Key="FluentListBoxItemTemplate" TargetType="ListBoxItem">
+        <Border x:Name="Border"
+                Background="{TemplateBinding Background}"
+                CornerRadius="{DynamicResource ControlCornerRadius}"
+                SnapsToDevicePixels="True">
+            <Grid>
+                <ContentPresenter Margin="{TemplateBinding Padding}"
+                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                <Rectangle x:Name="ActiveRectangle"
+                           Width="3"
+                           Height="16"
+                           Margin="3,0,0,0"
+                           HorizontalAlignment="Left"
+                           VerticalAlignment="Center"
+                           RadiusX="2"
+                           RadiusY="2"
+                           Fill="{DynamicResource ListViewItemPillFillBrush}"
+                           Visibility="Collapsed" />
+            </Grid>
+        </Border>
+        <ControlTemplate.Triggers>
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsEnabled" Value="True" />
+                    <Condition Property="IsMouseOver" Value="True" />
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Border" Property="Background" Value="{DynamicResource ListViewItemBackgroundPointerOver}" />
+            </MultiTrigger>
+            <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="ActiveRectangle" Property="Visibility" Value="Visible" />
+                <Setter TargetName="Border" Property="Background" Value="{DynamicResource ListViewItemBackgroundPointerOver}" />
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <Style x:Key="ProfileListBoxItemStyle" TargetType="ListBoxItem">
+        <Setter Property="Margin" Value="0,0,0,2" />
+        <Setter Property="Padding" Value="12,8,10,8" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{DynamicResource ListViewItemForeground}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template" Value="{StaticResource FluentListBoxItemTemplate}" />
+    </Style>
+
+    <!-- Extra right padding keeps architecture badges clear of the overlay scrollbar. -->
+    <Style x:Key="DllListBoxItemStyle" TargetType="ListBoxItem">
+        <Setter Property="Margin" Value="0,0,0,2" />
+        <Setter Property="Padding" Value="10,6,20,6" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{DynamicResource ListViewItemForeground}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template" Value="{StaticResource FluentListBoxItemTemplate}" />
     </Style>
 
     <DataTemplate x:Key="DllRowTemplate" DataType="{x:Type models:DllItem}">

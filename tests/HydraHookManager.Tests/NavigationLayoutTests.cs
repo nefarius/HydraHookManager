@@ -119,6 +119,49 @@ public class NavigationLayoutTests
         });
     }
 
+    [Fact]
+    public void Profiles_page_fills_the_viewport_height_without_centering_the_list_card()
+    {
+        MainWindowViewModel viewModel = CreateViewModel();
+        viewModel.CreateProfile("Demo tools");
+        viewModel.CreateProfile("Gothic 1 Remake");
+
+        RunOnSta(() =>
+        {
+            const double viewportWidth = 1000;
+            const double viewportHeight = 540;
+
+            using HwndSource host = CreateHiddenHost((int)viewportWidth, (int)viewportHeight);
+            NavigationViewContentPresenter presenter = new();
+            host.RootVisual = presenter;
+
+            ProfilesPage page = new(
+                viewModel,
+                new ContentDialogService(),
+                new DemoToolsService(new StubHttpClientFactory(), new FakeDllInspector()),
+                new FakeNotificationService());
+            NavigateAndPump(presenter, page);
+            Layout(presenter, viewportWidth, viewportHeight);
+
+            Assert.False(presenter.IsDynamicScrollViewerEnabled);
+            Assert.False(HasVisualDescendant<DynamicScrollViewer>(presenter));
+            Assert.Equal(viewportHeight, page.ActualHeight, precision: 1);
+
+            List<Card> cards = [.. FindLogicalChildren<Card>(page)];
+            Assert.Equal(2, cards.Count);
+            Assert.All(cards, card =>
+            {
+                Point top = card.TranslatePoint(new Point(0, 0), page);
+                Assert.Equal(0, top.Y, precision: 1);
+                Assert.Equal(viewportHeight, card.ActualHeight, precision: 1);
+            });
+
+            List<ListBox> listBoxes = [.. FindLogicalChildren<ListBox>(page)];
+            Assert.Equal(2, listBoxes.Count);
+            Assert.All(listBoxes, listBox => Assert.NotNull(listBox.ItemContainerStyle));
+        });
+    }
+
     private static HwndSource CreateHiddenHost(int width, int height)
     {
         return new HwndSource(new HwndSourceParameters("NavigationLayoutTests")
