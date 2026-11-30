@@ -23,6 +23,9 @@
     <Resource Include="..\..\assets\HydraHook.ico">
       <Link>Assets\HydraHook.ico</Link>
     </Resource>
+    <Resource Include="..\..\assets\HydraHook_128x128.png">
+      <Link>Assets\HydraHook_128x128.png</Link>
+    </Resource>
   </ItemGroup>
 
   <ItemGroup>

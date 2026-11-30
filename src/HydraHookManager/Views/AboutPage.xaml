@@ -1,0 +1,113 @@
+<Page x:Class="HydraHookManager.Views.AboutPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      xmlns:vm="clr-namespace:HydraHookManager.ViewModels"
+      xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+      Title="About"
+      d:DataContext="{d:DesignInstance Type=vm:AboutViewModel}"
+      ScrollViewer.CanContentScroll="False"
+      mc:Ignorable="d">
+    <ui:Card Padding="0"
+             VerticalAlignment="Stretch"
+             VerticalContentAlignment="Stretch">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <StackPanel MaxWidth="760"
+                        Margin="20"
+                        HorizontalAlignment="Left">
+                <StackPanel Margin="0,0,0,16" Orientation="Horizontal">
+                    <Image Width="64"
+                           Height="64"
+                           Margin="0,0,16,0"
+                           RenderOptions.BitmapScalingMode="HighQuality"
+                           Source="pack://application:,,,/HydraHookManager;component/Assets/HydraHook_128x128.png" />
+                    <StackPanel VerticalAlignment="Center">
+                        <ui:TextBlock FontTypography="Title"
+                                      Text="{Binding ApplicationName}" />
+                        <ui:TextBlock Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                      Text="{Binding AppVersion}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <TextBlock Margin="0,0,0,16"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="{Binding Tagline}"
+                           TextWrapping="Wrap" />
+
+                <WrapPanel Margin="0,0,0,16">
+                    <ui:HyperlinkButton Margin="0,0,8,8"
+                                        Content="Manager repository"
+                                        Icon="{ui:SymbolIcon Open24}"
+                                        NavigateUri="{Binding ManagerRepositoryUrl}" />
+                    <ui:HyperlinkButton Margin="0,0,8,8"
+                                        Content="HydraHook repository"
+                                        Icon="{ui:SymbolIcon Open24}"
+                                        NavigateUri="{Binding HydraHookRepositoryUrl}" />
+                    <ui:HyperlinkButton Margin="0,0,8,8"
+                                        Content="View license"
+                                        Icon="{ui:SymbolIcon DocumentText24}"
+                                        NavigateUri="{Binding LicenseUrl}" />
+                    <ui:HyperlinkButton Margin="0,0,8,8"
+                                        Content="Issues"
+                                        Icon="{ui:SymbolIcon Bug24}"
+                                        NavigateUri="{Binding IssuesUrl}" />
+                    <ui:HyperlinkButton Margin="0,0,0,8"
+                                        Content="Donate"
+                                        Icon="{ui:SymbolIcon Heart24}"
+                                        NavigateUri="{Binding DonateUrl}" />
+                </WrapPanel>
+
+                <TextBlock Margin="0,0,0,12"
+                           Text="{Binding CopyrightNotice}"
+                           TextWrapping="Wrap" />
+                <TextBlock Margin="0,0,0,12"
+                           Text="{Binding LicenseSummary}"
+                           TextWrapping="Wrap" />
+                <TextBlock Margin="0,0,0,12"
+                           Text="{Binding RedistributionNote}"
+                           TextWrapping="Wrap" />
+                <TextBlock Margin="0,0,0,16"
+                           Text="{Binding DisclaimerIntro}"
+                           TextWrapping="Wrap" />
+
+                <TextBlock Margin="0,0,0,8"
+                           FontWeight="Bold"
+                           Text="NO WARRANTY" />
+                <TextBlock Margin="0,0,0,24"
+                           Text="{Binding NoWarrantyText}"
+                           TextAlignment="Justify"
+                           TextWrapping="Wrap" />
+
+                <TextBlock Margin="0,0,0,8"
+                           FontWeight="SemiBold"
+                           Text="Third-party components" />
+                <ItemsControl Grid.IsSharedSizeScope="True"
+                              ItemsSource="{Binding Credits}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="CreditLink" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ui:HyperlinkButton Grid.Column="0"
+                                                    Margin="0,0,12,0"
+                                                    Padding="6,2"
+                                                    HorizontalAlignment="Left"
+                                                    Content="{Binding Label}"
+                                                    NavigateUri="{Binding Url}" />
+                                <TextBlock Grid.Column="1"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Text="{Binding Description}"
+                                           TextWrapping="Wrap" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+    </ui:Card>
+</Page>
