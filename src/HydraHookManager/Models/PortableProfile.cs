@@ -60,4 +60,96 @@ internal sealed class PortableProfile
 
         return profile;
     }
+
+    internal static bool TryCreate(InjectionProfile profile, out PortableProfile? portable, out string? error)
+    {
+        portable = null;
+        error = null;
+        List<string> tools = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        foreach (DllEntrySetting entry in profile.Dlls)
+        {
+            if (entry is null || !entry.IsChecked || string.IsNullOrWhiteSpace(entry.Path))
+            {
+                continue;
+            }
+
+            string fileName = Path.GetFileName(entry.Path);
+            string? toolId = DemoToolsService.Tools
+                .FirstOrDefault(pair => string.Equals(pair.Value, fileName, StringComparison.OrdinalIgnoreCase))
+                .Key;
+            if (string.IsNullOrEmpty(toolId))
+            {
+                error = "Export only supports official demo tools. Uncheck or remove custom DLLs first.";
+                return false;
+            }
+
+            if (!seen.Add(toolId))
+            {
+                error = "Export requires distinct demo tools. Uncheck duplicate DLLs first.";
+                return false;
+            }
+
+            tools.Add(toolId);
+        }
+
+        if (tools.Count is < 1 or > 5)
+        {
+            error = "Check at least one official demo tool before exporting.";
+            return false;
+        }
+
+        string name = profile.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 80 || name.Any(char.IsControl))
+        {
+            error = "Give the profile a name of up to 80 characters.";
+            return false;
+        }
+
+        WatchConfig? watch = null;
+        if (profile.Watch is WatchConfig source && !string.IsNullOrWhiteSpace(source.Target))
+        {
+            string target = Path.GetFileName(source.Target.Trim());
+            int delay = WatchPolicy.ClampDelayMs(source.DelayMs);
+            if (string.IsNullOrWhiteSpace(target) || target.Length > 120
+                || target.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ' '))
+                || !target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Export needs an executable filename, not a full path with unsupported characters.";
+                return false;
+            }
+
+            watch = new WatchConfig
+            {
+                Target = target,
+                Trigger = Enum.IsDefined(source.Trigger) ? source.Trigger : WatchTrigger.WaitForWindow,
+                DelayMs = delay
+            };
+        }
+
+        portable = new PortableProfile
+        {
+            Version = 1,
+            Name = name,
+            Tools = [.. tools],
+            Watch = watch
+        };
+        return true;
+    }
+
+    internal static void Write(string path, PortableProfile profile)
+    {
+        if (!string.Equals(Path.GetExtension(path), Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"Choose a {Extension} file.");
+        }
+
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(profile, JsonOptions);
+        if (json.Length > MaxBytes)
+        {
+            throw new InvalidDataException("The profile file is too large.");
+        }
+
+        File.WriteAllBytes(path, json);
+    }
 }

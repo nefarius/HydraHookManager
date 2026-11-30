@@ -72,8 +72,9 @@ public sealed class JsonSettingsService : ISettingsService
                 return new AppSettings();
             }
 
-            using FileStream stream = File.OpenRead(_path);
-            AppSettings settings = JsonSerializer.Deserialize<AppSettings>(stream, Options) ?? new AppSettings();
+            byte[] json = File.ReadAllBytes(_path);
+            using JsonDocument document = JsonDocument.Parse(json);
+            AppSettings settings = JsonSerializer.Deserialize<AppSettings>(json, Options) ?? new AppSettings();
 
             // Valid JSON can still carry an explicit null collection.
             settings.DllPaths ??= [];
@@ -91,6 +92,16 @@ public sealed class JsonSettingsService : ISettingsService
             }
 
             NormalizeProfiles(settings);
+            InjectionProfile? migrated = ProfilePolicy.TryMigrateLegacyGothic(document.RootElement, settings.Profiles);
+            if (migrated is not null)
+            {
+                ProfilePolicy.NormalizeRememberAutoLoad(settings.Profiles);
+                if (string.IsNullOrWhiteSpace(settings.ActiveProfileName))
+                {
+                    settings.ActiveProfileName = migrated.Name;
+                }
+            }
+
             return settings;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -130,6 +141,7 @@ public sealed class JsonSettingsService : ISettingsService
             profiles.Add(profile);
         }
 
+        ProfilePolicy.NormalizeRememberAutoLoad(profiles);
         settings.Profiles = profiles;
         if (string.IsNullOrWhiteSpace(settings.ActiveProfileName))
         {

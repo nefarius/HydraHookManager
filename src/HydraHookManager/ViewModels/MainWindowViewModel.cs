@@ -51,7 +51,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _suppressProfileApply;
     private int _armVersion;
     private WatchSessionState? _watchSession;
-    private WatchConfig? _pendingArm;
+    private PendingWatchArm? _pendingArm;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(WatchSelectedProcessCommand))]
@@ -64,8 +64,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _dllSelectionSummary = "Add DLLs to inject.";
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(DeleteActiveProfileCommand))]
-    private string? _activeProfileName;
+    [NotifyCanExecuteChangedFor(nameof(DeleteSelectedProfileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DuplicateSelectedProfileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ArmSelectedProfileWatchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InjectProfileIntoRunningTargetCommand))]
+    private ProfileListItem? _selectedProfileItem;
+
+    [ObservableProperty]
+    private DllItem? _selectedProfileDll;
+
+    [ObservableProperty]
+    private string _selectedProfileTarget = "";
+
+    [ObservableProperty]
+    private WatchTrigger _selectedProfileTrigger = WatchTrigger.WaitForWindow;
+
+    [ObservableProperty]
+    private int _selectedProfileDelayMs;
+
+    [ObservableProperty]
+    private string _profileDllSelectionSummary = "Add DLLs to this profile.";
 
     [ObservableProperty]
     private bool _isWatchArmed;
@@ -89,8 +107,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(InjectCommand))]
     [NotifyCanExecuteChangedFor(nameof(EjectCommand))]
     [NotifyCanExecuteChangedFor(nameof(EjectDllCommand))]
-    [NotifyCanExecuteChangedFor(nameof(EnableGothicAutoLoadCommand))]
-    [NotifyCanExecuteChangedFor(nameof(LoadIntoCurrentGothicCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ArmSelectedProfileWatchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InjectProfileIntoRunningTargetCommand))]
     private bool _isOperationRunning;
 
     [ObservableProperty]
@@ -154,31 +172,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _showInjectedOnly = settings.ShowInjectedOnly;
         _isAutoRefreshEnabled = settings.IsAutoRefreshEnabled;
         settings.Profiles ??= [];
-        settings.Gothic ??= new();
-        ProfileNames.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasSavedProfiles));
+        LoadDllEntries(DllItems, ConfiguredDlls(settings), OnDllItemPropertyChanged);
         _suppressProfileApply = true;
         try
         {
-            foreach (InjectionProfile profile in settings.Profiles)
-            {
-                if (!string.IsNullOrWhiteSpace(profile.Name))
-                {
-                    ProfileNames.Add(profile.Name);
-                }
-            }
-
-            InjectionProfile? active = FindProfile(settings.ActiveProfileName);
-            if (active is not null)
-            {
-                LoadDllEntries(active.Dlls);
-                ApplyWatchFields(active.Watch);
-                ActiveProfileName = active.Name;
-            }
-            else
-            {
-                LoadDllEntries(ConfiguredDlls(settings));
-                ActiveProfileName = null;
-            }
+            LoadProfileList();
         }
         finally
         {
@@ -186,15 +184,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         UpdateDllSelectionSummary();
+        UpdateProfileDllSelectionSummary();
     }
+
+    public IReadOnlyList<ProcessInfo> CurrentProcesses => _processes;
 
     public ObservableCollection<ProcessInfo> VisibleProcesses { get; } = [];
 
     public ObservableCollection<DllItem> DllItems { get; } = [];
-
-    public ObservableCollection<string> ProfileNames { get; } = [];
-
-    public bool HasSavedProfiles => ProfileNames.Count > 0;
 
     public AppSettings Settings => _settingsService.Current;
 
@@ -301,40 +298,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         settings.ShowInjectedOnly = ShowInjectedOnly;
         settings.IsAutoRefreshEnabled = IsAutoRefreshEnabled;
         settings.ActiveProfileName = string.IsNullOrWhiteSpace(ActiveProfileName) ? null : ActiveProfileName;
-        UpdateActiveProfileContents();
         _settingsService.Save();
-    }
-
-    partial void OnActiveProfileNameChanged(string? value)
-    {
-        if (_suppressProfileApply)
-        {
-            return;
-        }
-
-        _suppressProfileApply = true;
-        try
-        {
-            if (!IsGothicWatchSelected)
-            {
-                StopWatch();
-            }
-            InjectionProfile? profile = FindProfile(value);
-            if (profile is null)
-            {
-                ActiveProfileName = null;
-                SaveSettings();
-                return;
-            }
-
-            LoadProfile(profile);
-            ActiveProfileName = profile.Name;
-            SaveSettings();
-        }
-        finally
-        {
-            _suppressProfileApply = false;
-        }
     }
 
     [RelayCommand]
@@ -465,7 +429,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 continue;
             }
 
-            AddDllItem(path, isChecked: true);
+            AddDllItem(DllItems, path, isChecked: true, OnDllItemPropertyChanged);
             added++;
         }
 
@@ -502,100 +466,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    public void SaveProfile(string? name)
-    {
-        string trimmed = name?.Trim() ?? "";
-        if (trimmed.Length == 0)
-        {
-            _notifications.Show("Profile", "Enter a profile name.", NotificationSeverity.Warning);
-            return;
-        }
-
-        AppSettings settings = Settings;
-        settings.Profiles ??= [];
-        InjectionProfile? profile = settings.Profiles.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, trimmed, StringComparison.OrdinalIgnoreCase));
-        if (profile is null)
-        {
-            profile = new InjectionProfile();
-            settings.Profiles.Add(profile);
-        }
-
-        profile.Name = trimmed;
-        profile.Dlls = CurrentDllEntries();
-        profile.Watch = CaptureWatchConfig();
-        bool listed = false;
-        for (int index = 0; index < ProfileNames.Count; index++)
-        {
-            if (!string.Equals(ProfileNames[index], trimmed, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!string.Equals(ProfileNames[index], trimmed, StringComparison.Ordinal))
-            {
-                ProfileNames[index] = trimmed;
-            }
-
-            listed = true;
-            break;
-        }
-
-        if (!listed)
-        {
-            ProfileNames.Add(trimmed);
-        }
-
-        _suppressProfileApply = true;
-        try
-        {
-            ActiveProfileName = trimmed;
-        }
-        finally
-        {
-            _suppressProfileApply = false;
-        }
-
-        SaveSettings();
-    }
-
-    [RelayCommand(CanExecute = nameof(HasActiveProfile))]
-    public void DeleteActiveProfile()
-    {
-        InjectionProfile? profile = FindProfile(ActiveProfileName);
-        if (profile is null)
-        {
-            _notifications.Show("Profile", "Select a profile to delete.", NotificationSeverity.Warning);
-            return;
-        }
-
-        if (!IsGothicWatchSelected)
-        {
-            StopWatch();
-        }
-
-        Settings.Profiles?.Remove(profile);
-        for (int index = ProfileNames.Count - 1; index >= 0; index--)
-        {
-            if (string.Equals(ProfileNames[index], profile.Name, StringComparison.OrdinalIgnoreCase))
-            {
-                ProfileNames.RemoveAt(index);
-            }
-        }
-
-        _suppressProfileApply = true;
-        try
-        {
-            ActiveProfileName = null;
-        }
-        finally
-        {
-            _suppressProfileApply = false;
-        }
-
-        SaveSettings();
-    }
-
     public void ArmWatch(WatchConfig? config)
     {
         WatchConfig source = NormalizeWatch(config ?? new WatchConfig
@@ -610,27 +480,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        if (!DllItems.Any(item => item.IsChecked))
+        string[] dlls = [.. DllItems.Where(item => item.IsChecked).Select(item => item.Path)];
+        if (dlls.Length == 0)
         {
             _notifications.Show("Watch", "Check at least one DLL.", NotificationSeverity.Warning);
             return;
         }
 
-        StopWatch();
-        ApplyWatchFields(source);
-        _pendingArm = source;
+        QueueArm(source, dlls, profileName: null);
         _ = RunRefreshAsync(userInitiated: true);
     }
 
     [RelayCommand]
     public void DisarmWatch()
     {
-        if (IsGothicWatchSelected)
+        if (_watchSession?.ProfileName is string name && FindProfile(name) is InjectionProfile profile)
         {
-            RememberGothicAutoLoad = false;
+            ClearRememberedAutoLoad(profile);
         }
 
         StopWatch();
+        SaveSettings();
     }
 
     private void StopWatch()
@@ -640,10 +510,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _watchSession = null;
         IsWatchArmed = false;
         WatchStatusText = "";
+        RefreshProfileWatchState();
     }
 
     [RelayCommand]
     private void ConfigureWatch()
+    {
+        if (_watchSession?.ProfileName is string profileName)
+        {
+            SelectProfileByName(profileName);
+            NavigateToProfilesRequested?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        ConfigureManualWatch();
+    }
+
+    [RelayCommand]
+    private void ConfigureManualWatch()
     {
         WatchConfigRequested?.Invoke(this, new WatchConfigRequestedEventArgs(
             string.IsNullOrWhiteSpace(WatchTarget) ? null : WatchTarget));
@@ -1048,9 +932,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
                || message.Contains("privilege", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static bool Contains(IEnumerable<DllItem> items, string path)
+    {
+        return items.Any(existing => string.Equals(existing.Path, path, StringComparison.OrdinalIgnoreCase));
+    }
+
     private bool Contains(string path)
     {
-        return DllItems.Any(existing => string.Equals(existing.Path, path, StringComparison.OrdinalIgnoreCase));
+        return Contains(DllItems, path);
     }
 
     private static IReadOnlyList<DllEntrySetting> ConfiguredDlls(AppSettings settings)
@@ -1066,12 +955,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
             .ToList();
     }
 
-    private void AddDllItem(string path, bool isChecked)
+    private void AddDllItem(ObservableCollection<DllItem> items, string path, bool isChecked, PropertyChangedEventHandler handler)
     {
         DllItem item = new(path, isChecked);
         ApplyInspection(item);
-        item.PropertyChanged += OnDllItemPropertyChanged;
-        DllItems.Add(item);
+        item.PropertyChanged += handler;
+        items.Add(item);
     }
 
     private void OnDllItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -1087,13 +976,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void RefreshDllInspections()
     {
-        foreach (DllItem item in DllItems)
+        RefreshDllInspections(DllItems);
+        RefreshDllSelectionState();
+        UpdateDllSelectionSummary();
+    }
+
+    private void RefreshDllInspections(IEnumerable<DllItem> items)
+    {
+        foreach (DllItem item in items)
         {
             ApplyInspection(item);
         }
-
-        RefreshDllSelectionState();
-        UpdateDllSelectionSummary();
     }
 
     private void ApplyInspection(DllItem item)
@@ -1685,43 +1578,34 @@ public sealed partial class MainWindowViewModel : ObservableObject
         RefreshDllSelectionState();
     }
 
-    private bool HasActiveProfile()
-    {
-        return FindProfile(ActiveProfileName) is not null;
-    }
-
     private bool CanWatchSelectedProcess()
     {
         return SelectedProcess is not null;
     }
 
-    private void LoadDllEntries(IReadOnlyList<DllEntrySetting> entries)
+    private static void ClearDllItems(ObservableCollection<DllItem> items, PropertyChangedEventHandler handler)
+    {
+        foreach (DllItem item in items.ToList())
+        {
+            item.PropertyChanged -= handler;
+            items.Remove(item);
+        }
+    }
+
+    private void LoadDllEntries(
+        ObservableCollection<DllItem> items,
+        IReadOnlyList<DllEntrySetting> entries,
+        PropertyChangedEventHandler handler)
     {
         foreach (DllEntrySetting entry in entries)
         {
-            if (entry is null || string.IsNullOrWhiteSpace(entry.Path) || Contains(entry.Path))
+            if (entry is null || string.IsNullOrWhiteSpace(entry.Path) || Contains(items, entry.Path))
             {
                 continue;
             }
 
-            AddDllItem(entry.Path, entry.IsChecked);
+            AddDllItem(items, entry.Path, entry.IsChecked, handler);
         }
-    }
-
-    private void LoadProfile(InjectionProfile profile)
-    {
-        foreach (DllItem item in DllItems.ToList())
-        {
-            item.PropertyChanged -= OnDllItemPropertyChanged;
-            DllItems.Remove(item);
-        }
-
-        SelectedDll = null;
-        LoadDllEntries(profile.Dlls);
-        ApplyWatchFields(profile.Watch);
-        ApplyLedgerAndMarks();
-        RefreshDllSelectionState();
-        UpdateDllSelectionSummary();
     }
 
     private InjectionProfile? FindProfile(string? name)
@@ -1735,21 +1619,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             string.Equals(profile.Name, name, StringComparison.OrdinalIgnoreCase));
     }
 
-    private List<DllEntrySetting> CurrentDllEntries()
+    private static List<DllEntrySetting> CurrentDllEntries(IEnumerable<DllItem> items)
     {
-        return DllItems.Select(item => new DllEntrySetting { Path = item.Path, IsChecked = item.IsChecked }).ToList();
-    }
-
-    private void UpdateActiveProfileContents()
-    {
-        InjectionProfile? profile = FindProfile(ActiveProfileName);
-        if (profile is null)
-        {
-            return;
-        }
-
-        profile.Dlls = CurrentDllEntries();
-        profile.Watch = CaptureWatchConfig();
+        return items.Select(item => new DllEntrySetting { Path = item.Path, IsChecked = item.IsChecked }).ToList();
     }
 
     private WatchConfig? CaptureWatchConfig()
@@ -1788,14 +1660,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             Target = source.Target?.Trim() ?? "",
             Trigger = Enum.IsDefined(source.Trigger) ? source.Trigger : WatchTrigger.WaitForWindow,
-            DelayMs = WatchPolicy.ClampDelayMs(source.DelayMs),
-            GothicLocksmithPath = source.GothicLocksmithPath
+            DelayMs = WatchPolicy.ClampDelayMs(source.DelayMs)
         };
+    }
+
+    private void QueueArm(WatchConfig config, IReadOnlyList<string> dlls, string? profileName)
+    {
+        StopWatch();
+        WatchConfig source = NormalizeWatch(config);
+        if (profileName is null)
+        {
+            ApplyWatchFields(source);
+        }
+
+        _pendingArm = new PendingWatchArm(source, [.. dlls], profileName);
     }
 
     private void TryCompletePendingArm()
     {
-        if (_pendingArm is not WatchConfig pending || !_hasProcessSnapshot)
+        if (_pendingArm is not PendingWatchArm pending || !_hasProcessSnapshot)
         {
             return;
         }
@@ -1809,15 +1692,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _pendingArm = null;
     }
 
-    private void CompleteArm(WatchConfig source)
+    private void CompleteArm(PendingWatchArm pending)
     {
-        WatchConfig armed = NormalizeWatch(source);
-        _watchSession = new WatchSessionState(armed);
+        WatchConfig armed = NormalizeWatch(pending.Config);
+        _watchSession = new WatchSessionState(armed)
+        {
+            ProfileName = pending.ProfileName,
+            ArmedDlls = pending.Dlls
+        };
         WatchPolicy.SeedExistingProcesses(_processes, _watchSession);
         IsWatchArmed = true;
-        WatchStatusText = armed.GothicLocksmithPath is not null
-            ? "Waiting for the next Gothic launch."
-            : DescribeArmedWatch();
+        WatchStatusText = DescribeArmedWatch();
+        RefreshProfileWatchState();
         SaveSettings();
         if (armed.Trigger == WatchTrigger.WaitForDirect3D)
         {
@@ -1892,70 +1778,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IsOperationRunning = true;
         try
         {
-            if (session.Config.GothicLocksmithPath is string locksmith)
-            {
-                await LoadGothicLocksmithAsync(process, locksmith, session, automatic: true);
-                return;
-            }
-
-            RefreshDllInspections();
-            DllOperationSelection selection = DllSelectionPolicy.ResolveForOperation(
-                DllItems,
-                DllSelectionPolicy.ParseProcessArchitecture(process.Architecture),
-                eject: false);
-            if (selection.BlockingReason is not null)
-            {
-                ReportWatch(session, selection.BlockingReason + " This launch was skipped. Still watching.", selection.BlockingReason, NotificationSeverity.Warning);
-                return;
-            }
-
-            if (!ReferenceEquals(_watchSession, session))
-            {
-                return;
-            }
-
-            if (process.CreationTime is long expected
-                && _processService.TryGetProcessCreationTime(process.Id, out long live)
-                && live != expected)
-            {
-                ReportWatch(session, $"{process.Name} exited before injection. Still watching.", null, NotificationSeverity.Warning);
-                return;
-            }
-
-            string[] dlls = [.. selection.Paths];
-            InjectResult result = await _injectorService.InjectAsync(process.Id, ProcessListPolicy.Is64Bit(process), dlls);
-            string message = BuildMessage(result);
-            if (selection.SkippedCount > 0)
-            {
-                message += Environment.NewLine + Environment.NewLine + selection.SkippedNote();
-            }
-
-            if (result.Success)
-            {
-                RememberInjection(process, dlls, eject: false);
-                WatchPolicy.RememberManagedInjection(session, process, dlls);
-                StartModuleScan(forceAll: false, forceKey: process.InstanceKey);
-                ReportWatch(
-                    session,
-                    $"Injected into {process.Name} ({process.Id}). Still watching.",
-                    $"Injected into {process.Name} ({process.Id}). Still watching.",
-                    NotificationSeverity.Success,
-                    TimeSpan.FromSeconds(4));
-            }
-            else
-            {
-                if (!_elevationService.IsElevated && LooksLikeAccessProblem(message))
-                {
-                    message += "\n\nThe target process may require administrator rights. Use \"Restart as Admin\" and try again.";
-                }
-
-                ReportWatch(
-                    session,
-                    $"Injection into {process.Name} ({process.Id}) failed. Still watching.",
-                    message,
-                    NotificationSeverity.Error,
-                    TimeSpan.FromSeconds(8));
-            }
+            IReadOnlyList<string> dlls = session.ArmedDlls.Count > 0
+                ? session.ArmedDlls
+                : [.. DllItems.Where(item => item.IsChecked).Select(item => item.Path)];
+            await InjectConfiguredDllsAsync(process, dlls, session, automatic: true);
         }
         catch (Exception ex)
         {
@@ -2035,14 +1861,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ProcessInfo process = request.Process;
             if (request.Kind == WatchRecoveryKind.ConflictingCopy)
             {
-                ReportWatch(session, GothicLocksmithConflict, GothicLocksmithConflict, NotificationSeverity.Warning);
-                return;
-            }
-
-            if (session.Config.GothicLocksmithPath is not null)
-            {
-                // Use the same fresh module and process checks as a first load.
-                await LoadGothicLocksmithAsync(process, request.DllPath, session, automatic: true);
+                string conflict = ConflictingCopyMessage(request.DllPath);
+                ReportWatch(session, conflict, conflict, NotificationSeverity.Warning);
                 return;
             }
 
@@ -2125,6 +1945,213 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    internal static string ConflictingCopyMessage(string path)
+    {
+        return $"A different copy of {Path.GetFileName(path)} is already loaded. Eject it before loading this copy.";
+    }
+
+    private async Task InjectConfiguredDllsAsync(
+        ProcessInfo process,
+        IReadOnlyList<string> dllPaths,
+        WatchSessionState? session,
+        bool automatic)
+    {
+        void Report(string status, string? notification, NotificationSeverity severity, TimeSpan? timeout = null)
+        {
+            if (session is not null)
+            {
+                ReportWatch(session, status, notification, severity, timeout);
+                return;
+            }
+
+            _notifications.Show(automatic ? "Watch" : "Profile", notification ?? status, severity, timeout);
+        }
+
+        if (automatic && session is not null && !ReferenceEquals(_watchSession, session))
+        {
+            return;
+        }
+
+        List<DllItem> items = [];
+        foreach (string path in dllPaths)
+        {
+            DllItem item = new(path, isChecked: true);
+            ApplyInspection(item);
+            items.Add(item);
+        }
+
+        DllOperationSelection selection = DllSelectionPolicy.ResolveForOperation(
+            items,
+            DllSelectionPolicy.ParseProcessArchitecture(process.Architecture),
+            eject: false);
+        if (selection.BlockingReason is not null)
+        {
+            string extra = automatic ? " This launch was skipped. Still watching." : "";
+            Report(selection.BlockingReason + extra, selection.BlockingReason + extra, NotificationSeverity.Warning);
+            return;
+        }
+
+        if (process.CreationTime is long expected
+            && _processService.TryGetProcessCreationTime(process.Id, out long live)
+            && live != expected)
+        {
+            string left = $"{process.Name} exited before injection.";
+            Report(automatic ? left + " Still watching." : left, left, NotificationSeverity.Warning);
+            return;
+        }
+
+        ModuleScanResult scan = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime);
+        if (automatic && session is not null && !ReferenceEquals(_watchSession, session))
+        {
+            return;
+        }
+
+        if (scan.AccessState != ProcessAccessState.Accessible)
+        {
+            Report("Could not verify the running process. Refresh and try again.",
+                "Could not verify the running process. Refresh and try again.",
+                NotificationSeverity.Warning);
+            return;
+        }
+
+        foreach (string dll in selection.Paths)
+        {
+            if (WatchPolicy.HasDifferentCopy(scan.Modules, dll))
+            {
+                string conflict = ConflictingCopyMessage(dll);
+                Report(automatic ? conflict + " Still watching." : conflict, conflict, NotificationSeverity.Warning);
+                return;
+            }
+        }
+
+        List<string> rehooked = [];
+        List<string> injectPaths = [];
+        List<string> already = [];
+        List<string> stopped = [];
+        foreach (string dll in selection.Paths)
+        {
+            if (TryFindRehookModule(scan, dll, out nuint moduleBase) && _engineState.TrySignalRehook(process.Id, moduleBase))
+            {
+                rehooked.Add(dll);
+                continue;
+            }
+
+            LoadedModuleInfo? loaded = null;
+            foreach (LoadedModuleInfo module in scan.Modules)
+            {
+                if (ModuleInspectionPolicy.SameModulePath(module.FullPath, dll))
+                {
+                    loaded = module;
+                    break;
+                }
+            }
+
+            if (loaded is LoadedModuleInfo mapped)
+            {
+                bool engineStopped = scan.EngineStates?.TryGetValue(mapped.BaseAddress, out EngineStatusSnapshot status) == true
+                    && status.IsStoppedLike;
+                if (engineStopped)
+                {
+                    stopped.Add(dll);
+                }
+                else
+                {
+                    already.Add(dll);
+                }
+
+                continue;
+            }
+
+            injectPaths.Add(dll);
+        }
+
+        if (stopped.Count > 0 && injectPaths.Count == 0 && rehooked.Count == 0)
+        {
+            string name = Path.GetFileName(stopped[0]);
+            string message = $"{name} is mapped but its engine has stopped. Eject it before reloading.";
+            Report(automatic ? message + " Still watching." : message, message, NotificationSeverity.Warning);
+            return;
+        }
+
+        InjectResult? result = null;
+        if (injectPaths.Count > 0)
+        {
+            result = await _injectorService.InjectAsync(process.Id, ProcessListPolicy.Is64Bit(process), injectPaths);
+            if (automatic && session is not null && !ReferenceEquals(_watchSession, session))
+            {
+                return;
+            }
+        }
+
+        IReadOnlyList<string> managed = injectPaths.Count > 0 && result is { Success: true }
+            ? injectPaths
+            : rehooked.Count > 0 ? rehooked : already;
+        bool ok = injectPaths.Count == 0
+            ? rehooked.Count > 0 || already.Count > 0
+            : result is { Success: true };
+        string messageText;
+        if (result is not null)
+        {
+            messageText = BuildMessage(result);
+            if (rehooked.Count > 0)
+            {
+                messageText = $"Rehooked {rehooked.Count} loaded HydraHook DLL(s)." + Environment.NewLine + Environment.NewLine + messageText;
+            }
+
+            if (selection.SkippedCount > 0)
+            {
+                messageText += Environment.NewLine + Environment.NewLine + selection.SkippedNote();
+            }
+        }
+        else if (rehooked.Count > 0)
+        {
+            messageText = already.Count > 0
+                ? $"Rehooked {rehooked.Count} loaded HydraHook DLL(s). The others are already loaded."
+                : $"Rehooked {rehooked.Count} loaded HydraHook DLL(s).";
+        }
+        else
+        {
+            messageText = already.Count == 1
+                ? $"{Path.GetFileName(already[0])} is already loaded."
+                : "The configured DLLs are already loaded.";
+        }
+
+        if (ok)
+        {
+            IReadOnlyList<string> remembered = injectPaths.Count > 0 && result is { Success: true } ? injectPaths : managed;
+            if (injectPaths.Count > 0 && result is { Success: true })
+            {
+                RememberInjection(process, injectPaths, eject: false);
+            }
+
+            if (session is not null)
+            {
+                session.HandledInstances.Add(process.InstanceKey);
+                WatchPolicy.RememberManagedInjection(session, process, remembered);
+            }
+
+            StartModuleScan(forceAll: false, forceKey: process.InstanceKey);
+            string status = automatic
+                ? $"Injected into {process.Name} ({process.Id}). Still watching."
+                : messageText;
+            Report(status, automatic ? status : messageText, NotificationSeverity.Success, TimeSpan.FromSeconds(4));
+            return;
+        }
+
+        if (result is { Success: false })
+        {
+            if (!_elevationService.IsElevated && LooksLikeAccessProblem(messageText))
+            {
+                messageText += "\n\nThe target process may require administrator rights. Use \"Restart as Admin\" and try again.";
+            }
+
+            string status = automatic
+                ? $"Injection into {process.Name} ({process.Id}) failed. Still watching."
+                : messageText;
+            Report(status, messageText, NotificationSeverity.Error, TimeSpan.FromSeconds(8));
+        }
+    }
+
     private async Task PopulateIconsAsync(IReadOnlyList<ProcessInfo> processes, CancellationToken cancellationToken)
     {
         try
@@ -2154,3 +2181,5 @@ public sealed class WatchConfigRequestedEventArgs : EventArgs
 
     public string? SuggestedTarget { get; }
 }
+
+internal sealed record PendingWatchArm(WatchConfig Config, IReadOnlyList<string> Dlls, string? ProfileName);

@@ -49,6 +49,59 @@ public class DemoToolsAndProfileTests
         }
     }
 
+    [Fact]
+    public void Export_maps_demo_tools_and_strips_the_watch_path()
+    {
+        InjectionProfile profile = new()
+        {
+            Name = "FPS demo",
+            Dlls =
+            [
+                new DllEntrySetting { Path = @"C:\Demos\HydraHook-FPS.dll", IsChecked = true },
+                new DllEntrySetting { Path = @"C:\mods\custom.dll", IsChecked = false }
+            ],
+            Watch = new WatchConfig
+            {
+                Target = @"C:\Games\Game.exe",
+                Trigger = WatchTrigger.WaitForDirect3D,
+                DelayMs = 10
+            }
+        };
+
+        Assert.True(PortableProfile.TryCreate(profile, out PortableProfile? portable, out string? error));
+        Assert.Null(error);
+        Assert.Equal(["fps"], portable!.Tools);
+        Assert.Equal("Game.exe", portable.Watch!.Target);
+
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, "fps.hhprofile");
+            PortableProfile.Write(path, portable);
+            PortableProfile roundTrip = PortableProfile.Read(path);
+            Assert.Equal("FPS demo", roundTrip.Name);
+            Assert.Equal(["fps"], roundTrip.Tools);
+            Assert.Equal("Game.exe", roundTrip.Watch!.Target);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Export_rejects_custom_dlls()
+    {
+        InjectionProfile profile = new()
+        {
+            Name = "Custom",
+            Dlls = [new DllEntrySetting { Path = @"C:\mods\custom.dll", IsChecked = true }]
+        };
+
+        Assert.False(PortableProfile.TryCreate(profile, out _, out string? error));
+        Assert.Contains("official demo tools", error, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData("""{"version":2,"name":"Demo","tools":["fps"]}""")]
     [InlineData("""{"version":1,"name":"Demo","tools":["../../outside.dll"]}""")]

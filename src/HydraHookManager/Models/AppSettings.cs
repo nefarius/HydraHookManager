@@ -22,8 +22,6 @@ public sealed class AppSettings
 
     public string? ActiveProfileName { get; set; }
 
-    public GothicProfileSettings Gothic { get; set; } = new();
-
     public string? DemoToolsPath { get; set; }
 
     public bool DismissedDemoToolsPrompt { get; set; }

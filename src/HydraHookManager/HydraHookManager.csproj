@@ -36,11 +36,6 @@
     </Content>
   </ItemGroup>
 
-  <ItemGroup Condition="Exists('Profiles/Gothic/HydraHook-Locksmith.dll')">
-    <Content Include="Profiles/Gothic/HydraHook-Locksmith.dll" CopyToOutputDirectory="PreserveNewest"
-             CopyToPublishDirectory="PreserveNewest" />
-  </ItemGroup>
-
   <ItemGroup>
     <PackageReference Include="CliWrap" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
@@ -51,6 +46,7 @@
     <PackageReference Include="Serilog.Extensions.Hosting" />
     <PackageReference Include="Serilog.Sinks.File" />
     <PackageReference Include="WPF-UI" />
+    <PackageReference Include="WPF-UI.DependencyInjection" />
   </ItemGroup>
 
   <ItemGroup>

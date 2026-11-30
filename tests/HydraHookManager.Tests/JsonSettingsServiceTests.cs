@@ -188,6 +188,36 @@ public sealed class JsonSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public void Legacy_gothic_settings_become_a_normal_profile()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, """
+            {
+              "Profiles": [{"Name":"Demo tools","Dlls":[]}],
+              "Gothic": {
+                "ExecutablePath": "D:\\\\Steam\\\\Gothic\\\\G1R\\\\Binaries\\\\Win64\\\\G1R-Win64-Shipping.exe",
+                "LocksmithPath": "C:\\\\Tools\\\\HydraHook-Locksmith.dll",
+                "RememberAutoLoad": true
+              }
+            }
+            """);
+
+        AppSettings loaded = new JsonSettingsService(SettingsPath).Current;
+
+        InjectionProfile gothic = Assert.Single(loaded.Profiles, profile => profile.Name.StartsWith("Gothic", StringComparison.Ordinal));
+        Assert.Equal(@"D:\Steam\Gothic\G1R\Binaries\Win64\G1R-Win64-Shipping.exe", gothic.Watch!.Target);
+        Assert.Equal(@"C:\Tools\HydraHook-Locksmith.dll", Assert.Single(gothic.Dlls).Path);
+        Assert.True(gothic.RememberAutoLoad);
+        Assert.False(loaded.Profiles.Single(profile => profile.Name == "Demo tools").RememberAutoLoad);
+
+        JsonSettingsService writer = new(SettingsPath);
+        writer.Current.Profiles = loaded.Profiles;
+        writer.Current.ActiveProfileName = loaded.ActiveProfileName;
+        writer.Save();
+        Assert.DoesNotContain("\"Gothic\"", File.ReadAllText(SettingsPath), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_unknown_active_profile_name_is_cleared()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);

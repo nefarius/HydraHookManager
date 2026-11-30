@@ -1478,7 +1478,7 @@ public class MainWindowViewModelTests
     }
 
     [Fact]
-    public async Task Profiles_save_switch_and_delete_and_switching_disarms_watch()
+    public async Task Manual_dlls_can_be_saved_as_a_profile_without_replacing_the_process_list()
     {
         MainWindowViewModel viewModel = await CreateLoadedViewModelAsync();
         viewModel.AddDlls([@"C:\a.dll", @"C:\b.dll"]);
@@ -1486,10 +1486,10 @@ public class MainWindowViewModelTests
         viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\watched.exe", Trigger = WatchTrigger.WaitForWindow, DelayMs = 15 });
         List<string?> changedProperties = [];
         viewModel.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
-        Assert.False(viewModel.HasSavedProfiles);
-        viewModel.SaveProfile("Alpha");
-        Assert.True(viewModel.HasSavedProfiles);
-        Assert.Contains(nameof(MainWindowViewModel.HasSavedProfiles), changedProperties);
+        Assert.False(viewModel.HasProfiles);
+        viewModel.SaveManualDllsAsProfile("Alpha");
+        Assert.True(viewModel.HasProfiles);
+        Assert.Contains(nameof(MainWindowViewModel.HasProfiles), changedProperties);
 
         InjectionProfile alpha = _settings.Current.Profiles.Single(profile => profile.Name == "Alpha");
         Assert.Equal([@"C:\a.dll", @"C:\b.dll"], alpha.Dlls.Select(entry => entry.Path));
@@ -1498,28 +1498,28 @@ public class MainWindowViewModelTests
         Assert.Equal(15, alpha.Watch.DelayMs);
         Assert.True(viewModel.IsWatchArmed);
 
-        viewModel.SaveProfile("Beta");
+        viewModel.SaveManualDllsAsProfile("Beta");
         viewModel.DllItems[0].IsChecked = false;
-        viewModel.SaveProfile("Beta");
+        viewModel.SaveManualDllsAsProfile("Beta");
         viewModel.ActiveProfileName = "Alpha";
 
-        Assert.False(viewModel.IsWatchArmed);
-        Assert.True(viewModel.DllItems.Single(item => item.Path == @"C:\a.dll").IsChecked);
+        Assert.True(viewModel.IsWatchArmed);
+        Assert.False(viewModel.DllItems.Single(item => item.Path == @"C:\a.dll").IsChecked);
         Assert.False(viewModel.DllItems.Single(item => item.Path == @"C:\b.dll").IsChecked);
-        Assert.Equal(@"C:\Games\watched.exe", viewModel.WatchTarget);
+        Assert.True(viewModel.ProfileDllItems.Single(item => item.Path == @"C:\a.dll").IsChecked);
+        Assert.Equal(@"C:\Games\watched.exe", viewModel.SelectedProfileTarget);
 
-        viewModel.DeleteActiveProfile();
+        viewModel.DeleteSelectedProfile();
 
-        Assert.Null(viewModel.ActiveProfileName);
+        Assert.Equal("Beta", viewModel.ActiveProfileName);
         Assert.Equal(["Beta"], viewModel.ProfileNames);
-        Assert.True(viewModel.HasSavedProfiles);
+        Assert.True(viewModel.HasProfiles);
         Assert.DoesNotContain(_settings.Current.Profiles, profile => profile.Name == "Alpha");
 
-        viewModel.ActiveProfileName = "Beta";
         changedProperties.Clear();
-        viewModel.DeleteActiveProfile();
-        Assert.False(viewModel.HasSavedProfiles);
-        Assert.Contains(nameof(MainWindowViewModel.HasSavedProfiles), changedProperties);
+        viewModel.DeleteSelectedProfile();
+        Assert.False(viewModel.HasProfiles);
+        Assert.Contains(nameof(MainWindowViewModel.HasProfiles), changedProperties);
     }
 
     [Fact]
@@ -1539,11 +1539,13 @@ public class MainWindowViewModelTests
 
         MainWindowViewModel viewModel = CreateViewModel();
 
-        Assert.Equal(@"C:\profile.dll", Assert.Single(viewModel.DllItems).Path);
-        Assert.False(viewModel.DllItems[0].IsChecked);
-        Assert.Equal("game.exe", viewModel.WatchTarget);
-        Assert.Equal(WatchTrigger.OnLaunch, viewModel.WatchTrigger);
-        Assert.Equal(25, viewModel.WatchDelayMs);
+        Assert.Equal(@"C:\loose.dll", Assert.Single(viewModel.DllItems).Path);
+        Assert.Equal(@"C:\profile.dll", Assert.Single(viewModel.ProfileDllItems).Path);
+        Assert.False(viewModel.ProfileDllItems[0].IsChecked);
+        Assert.Equal("game.exe", viewModel.SelectedProfileTarget);
+        Assert.Equal(WatchTrigger.OnLaunch, viewModel.SelectedProfileTrigger);
+        Assert.Equal(25, viewModel.SelectedProfileDelayMs);
+        Assert.Equal("", viewModel.WatchTarget);
         Assert.False(viewModel.IsWatchArmed);
     }
 }

@@ -252,7 +252,7 @@ public class WatchPolicyTests
     }
 
     [Fact]
-    public void Recovery_does_not_treat_a_different_full_path_as_the_managed_dll()
+    public void Recovery_reports_a_different_copy_of_the_same_filename_as_a_conflict()
     {
         ProcessInfo game = TestData.Process(12, "game.exe", created: 120, exePath: @"C:\game.exe");
         WatchSessionState session = Session(WatchTrigger.OnLaunch);
@@ -263,11 +263,10 @@ public class WatchPolicyTests
             [game.InstanceKey] = ScanStopped(@"C:\other\hook.dll", 0x14000000, EngineShutdownOrigin.PostQuitMessage, rehook: true)
         };
 
-        Assert.Null(WatchPolicy.EvaluateRecoveryTick([game], scans, session, 0));
-        WatchRecoveryRequest? request = WatchPolicy.EvaluateRecoveryTick([game], scans, session, WatchPolicy.RecoveryGraceMs);
-
-        Assert.Equal(WatchRecoveryKind.Reinject, request?.Kind);
-        Assert.Equal(managed, request?.DllPath);
+        WatchRecoveryRequest? conflict = WatchPolicy.EvaluateRecoveryTick([game], scans, session, 0);
+        Assert.Equal(WatchRecoveryKind.ConflictingCopy, conflict?.Kind);
+        Assert.Equal(managed, conflict?.DllPath);
+        Assert.Null(WatchPolicy.EvaluateRecoveryTick([game], scans, session, WatchPolicy.RecoveryGraceMs));
     }
 
     [Fact]
