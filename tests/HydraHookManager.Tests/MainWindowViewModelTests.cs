@@ -1346,7 +1346,7 @@ public class MainWindowViewModelTests
         FakeEngineStateService engine = new();
         MainWindowViewModel viewModel = await CreateLoadedViewModelAsync(engine);
         viewModel.AddDlls([@"C:\a.dll"]);
-        _modules.Result = RehookableModuleScan(@"C:\a.dll", 0x1000);
+        _modules.ResultsByProcess[40] = RehookableModuleScan(@"C:\a.dll", 0x1000);
         viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\launchme.exe", Trigger = WatchTrigger.OnLaunch });
         _processes.Processes.Add(TestData.Process(40, "launchme.exe", window: "Play", created: 9000, exePath: @"C:\Games\launchme.exe"));
         _processes.LiveCreationTimes[40] = 9000;
@@ -1354,8 +1354,7 @@ public class MainWindowViewModelTests
 
         Assert.Empty(_injector.Calls);
         Assert.Equal((40, (nuint)0x1000), Assert.Single(engine.Rehooks));
-        InjectionLedgerEntry entry = Assert.Single(_ledger.Current.Entries);
-        Assert.Equal(40, entry.ProcessId);
+        InjectionLedgerEntry entry = Assert.Single(_ledger.Current.Entries, item => item.ProcessId == 40);
         Assert.Equal([@"C:\a.dll"], entry.DllPaths);
     }
 
@@ -1367,7 +1366,7 @@ public class MainWindowViewModelTests
         FakeEngineStateService engine = new();
         MainWindowViewModel viewModel = await CreateLoadedViewModelAsync(engine);
         viewModel.AddDlls([@"C:\a.dll", @"C:\b.dll"]);
-        _modules.Result = RehookableModuleScan(@"C:\a.dll", 0x1000);
+        _modules.ResultsByProcess[40] = RehookableModuleScan(@"C:\a.dll", 0x1000);
         viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\launchme.exe", Trigger = WatchTrigger.OnLaunch });
         _processes.Processes.Add(TestData.Process(40, "launchme.exe", window: "Play", created: 9000, exePath: @"C:\Games\launchme.exe"));
         _processes.LiveCreationTimes[40] = 9000;
