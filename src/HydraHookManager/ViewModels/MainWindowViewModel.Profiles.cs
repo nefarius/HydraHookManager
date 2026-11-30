@@ -24,9 +24,7 @@ public sealed partial class MainWindowViewModel
 
     public bool HasSelectedProfile => SelectedProfileItem is not null;
 
-    public bool IsSelectedProfileWatched =>
-        _watchSession?.ProfileName is string name
-        && string.Equals(name, SelectedProfileItem?.Name, StringComparison.OrdinalIgnoreCase);
+    public bool IsSelectedProfileWatched => IsProfileArmed(SelectedProfileItem?.Name);
 
     public IReadOnlyList<string> ProfileNames => [.. ProfileItems.Select(item => item.Name)];
 
@@ -85,6 +83,12 @@ public sealed partial class MainWindowViewModel
             foreach (DllEntrySetting entry in existing.Dlls)
             {
                 entry.IsChecked = checkedTools.Contains(Path.GetFileName(entry.Path));
+            }
+
+            existing.RememberAutoLoad = false;
+            if (IsProfileArmed(profileName))
+            {
+                StopWatch();
             }
 
             if (string.Equals(SelectedProfileItem?.Name, profileName, StringComparison.OrdinalIgnoreCase))
@@ -231,11 +235,11 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        string? watched = _watchSession?.ProfileName;
-        bool wasWatched = string.Equals(watched, item.Name, StringComparison.OrdinalIgnoreCase);
+        string oldName = item.Name;
         item.Profile.Name = trimmed;
         item.Refresh();
-        if (wasWatched && _watchSession is WatchSessionState session)
+        if (_watchSession is WatchSessionState session
+            && string.Equals(session.ProfileName, oldName, StringComparison.OrdinalIgnoreCase))
         {
             _watchSession = new WatchSessionState(session.Config)
             {
@@ -256,6 +260,12 @@ public sealed partial class MainWindowViewModel
             {
                 _watchSession.ManagedInstances[key] = managed;
             }
+        }
+
+        if (_pendingArm is PendingWatchArm pending
+            && string.Equals(pending.ProfileName, oldName, StringComparison.OrdinalIgnoreCase))
+        {
+            _pendingArm = pending with { ProfileName = trimmed };
         }
 
         OnPropertyChanged(nameof(ActiveProfileName));
@@ -751,8 +761,19 @@ public sealed partial class MainWindowViewModel
 
     private bool IsProfileArmed(string? name)
     {
-        return _watchSession?.ProfileName is string armed
-               && string.Equals(armed, name, StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        if (_watchSession?.ProfileName is string armed
+            && string.Equals(armed, name, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return _pendingArm?.ProfileName is string pending
+               && string.Equals(pending, name, StringComparison.OrdinalIgnoreCase);
     }
 
     private IReadOnlyList<string> CheckedProfileDllPaths()

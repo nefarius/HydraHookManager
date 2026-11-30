@@ -791,7 +791,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             if (version == _refreshVersion)
             {
-                _pendingArm = null;
+                FailPendingArm();
             }
         }
         catch (Exception ex)
@@ -1674,6 +1674,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         _pendingArm = new PendingWatchArm(source, [.. dlls], profileName);
+        RefreshProfileWatchState();
     }
 
     private void TryCompletePendingArm()
@@ -1690,6 +1691,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void FailPendingArm()
     {
         _pendingArm = null;
+        RefreshProfileWatchState();
     }
 
     private void CompleteArm(PendingWatchArm pending)
@@ -1828,24 +1830,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return false;
         }
 
-        foreach (LoadedModuleInfo module in scan.Modules)
+        LoadedModuleInfo? match = ModuleInspectionPolicy.FindMatchingModule(scan.Modules, path);
+        if (match is not LoadedModuleInfo module)
         {
-            if (!ModuleInspectionPolicy.SameModulePath(module.FullPath, path))
-            {
-                continue;
-            }
-
-            if (!scan.EngineStates.TryGetValue(module.BaseAddress, out EngineStatusSnapshot status)
-                || !EngineLiveStatePolicy.CanRehook(status))
-            {
-                return false;
-            }
-
-            moduleBase = module.BaseAddress;
-            return true;
+            return false;
         }
 
-        return false;
+        if (!scan.EngineStates.TryGetValue(module.BaseAddress, out EngineStatusSnapshot status)
+            || !EngineLiveStatePolicy.CanRehook(status))
+        {
+            return false;
+        }
+
+        moduleBase = module.BaseAddress;
+        return true;
     }
 
     private async Task RecoverAsync(WatchRecoveryRequest request, WatchSessionState session)
@@ -2036,16 +2034,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 continue;
             }
 
-            LoadedModuleInfo? loaded = null;
-            foreach (LoadedModuleInfo module in scan.Modules)
-            {
-                if (ModuleInspectionPolicy.SameModulePath(module.FullPath, dll))
-                {
-                    loaded = module;
-                    break;
-                }
-            }
-
+            LoadedModuleInfo? loaded = ModuleInspectionPolicy.FindMatchingModule(scan.Modules, dll);
             if (loaded is LoadedModuleInfo mapped)
             {
                 bool engineStopped = scan.EngineStates?.TryGetValue(mapped.BaseAddress, out EngineStatusSnapshot status) == true

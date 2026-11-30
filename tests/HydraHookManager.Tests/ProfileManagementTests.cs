@@ -1,6 +1,7 @@
 using HydraHookManager.Models;
 using HydraHookManager.Services;
 using HydraHookManager.ViewModels;
+using System.IO;
 
 namespace HydraHookManager.Tests;
 
@@ -284,6 +285,95 @@ public class ProfileManagementTests
     }
 
     [Fact]
+    public async Task A_pathless_loaded_module_is_not_injected_again()
+    {
+        AddGame(12);
+        _scanner.Result = new ModuleScanResult(
+            ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("HydraHook-FPS.dll", "", 0x1000, 4096)],
+            "D3D12");
+        MainWindowViewModel viewModel = CreateViewModel();
+        viewModel.CreateProfile("FPS");
+        viewModel.SetSelectedProfileTarget(Game);
+        viewModel.AddProfileDlls([Dll]);
+
+        await viewModel.InjectProfileIntoRunningTargetCommand.ExecuteAsync(null);
+
+        Assert.Empty(_injector.Calls);
+        Assert.Contains(_notifications.Messages, message =>
+            message.Message.Contains("HydraHook-FPS.dll is already loaded", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Renaming_a_profile_updates_a_pending_arm()
+    {
+        TaskCompletionSource hold = new();
+        _processes.Hold = hold.Task;
+        MainWindowViewModel viewModel = CreateViewModel();
+        viewModel.CreateProfile("Alpha");
+        viewModel.SetSelectedProfileTarget(Game);
+        viewModel.AddProfileDlls([Dll]);
+
+        Task arming = viewModel.ArmSelectedProfileWatchCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _processes.GetCalls > 0);
+        viewModel.RenameSelectedProfile("Beta");
+        hold.SetResult();
+        await arming;
+
+        Assert.True(viewModel.IsWatchArmed);
+        Assert.Equal("Beta", viewModel.ActiveProfileName);
+        Assert.True(viewModel.IsSelectedProfileWatched);
+    }
+
+    [Fact]
+    public async Task Editing_a_profile_cancels_its_pending_arm()
+    {
+        TaskCompletionSource hold = new();
+        _processes.Hold = hold.Task;
+        MainWindowViewModel viewModel = CreateViewModel();
+        viewModel.CreateProfile("Alpha");
+        viewModel.SetSelectedProfileTarget(Game);
+        viewModel.AddProfileDlls([Dll]);
+
+        Task arming = viewModel.ArmSelectedProfileWatchCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _processes.GetCalls > 0);
+        viewModel.SetSelectedProfileTarget(@"C:\other.exe");
+        hold.SetResult();
+        await arming;
+
+        Assert.False(viewModel.IsWatchArmed);
+        Assert.Equal(@"C:\other.exe", viewModel.SelectedProfileTarget);
+    }
+
+    [Fact]
+    public async Task Re_registering_demo_tools_stops_that_profile_watch()
+    {
+        DirectoryInfo first = Directory.CreateTempSubdirectory();
+        DirectoryInfo second = Directory.CreateTempSubdirectory();
+        try
+        {
+            File.WriteAllBytes(Path.Combine(first.FullName, "HydraHook-FPS.dll"), [0]);
+            File.WriteAllBytes(Path.Combine(second.FullName, "HydraHook-FPS.dll"), [0]);
+            MainWindowViewModel viewModel = CreateViewModel();
+            viewModel.RegisterDemoTools(first.FullName);
+            viewModel.SetSelectedProfileTarget(Game);
+            viewModel.ProfileDllItems[0].IsChecked = true;
+            await viewModel.ArmSelectedProfileWatchCommand.ExecuteAsync(null);
+            Assert.True(viewModel.IsWatchArmed);
+
+            viewModel.RegisterDemoTools(second.FullName);
+
+            Assert.False(viewModel.IsWatchArmed);
+            Assert.Contains(second.FullName, Assert.Single(viewModel.ProfileDllItems).Path, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            first.Delete(recursive: true);
+            second.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Multiple_running_targets_use_the_chooser()
     {
         AddGame(12);
@@ -301,5 +391,15 @@ public class ProfileManagementTests
         await viewModel.InjectProfileIntoRunningTargetCommand.ExecuteAsync(null);
 
         Assert.Equal(13, Assert.Single(_injector.Calls).ProcessId);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (int attempt = 0; !condition() && attempt < 50; attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition());
     }
 }

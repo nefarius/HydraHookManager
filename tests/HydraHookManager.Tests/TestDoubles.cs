@@ -38,7 +38,9 @@ internal sealed class FakeProcessService : IProcessService
 
     public Exception? Failure { get; set; }
 
-    public Task<IReadOnlyList<ProcessInfo>> GetProcessesAsync(CancellationToken cancellationToken = default)
+    public Task? Hold { get; set; }
+
+    public async Task<IReadOnlyList<ProcessInfo>> GetProcessesAsync(CancellationToken cancellationToken = default)
     {
         GetCalls++;
         if (Failure is not null)
@@ -46,7 +48,12 @@ internal sealed class FakeProcessService : IProcessService
             throw Failure;
         }
 
-        return Task.FromResult<IReadOnlyList<ProcessInfo>>([.. Processes]);
+        if (Hold is not null)
+        {
+            await Hold.WaitAsync(cancellationToken);
+        }
+
+        return [.. Processes];
     }
 
     public Task PopulateMissingIconsAsync(IReadOnlyList<ProcessInfo> processes, CancellationToken cancellationToken = default)

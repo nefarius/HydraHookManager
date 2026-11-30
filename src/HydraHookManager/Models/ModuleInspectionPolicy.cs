@@ -291,6 +291,46 @@ public static class ModuleInspectionPolicy
         return wanted.Length > 0 && string.Equals(wanted, actual, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    ///     Prefer an exact path match. Fall back to a single pathless module with the same file name.
+    ///     Two pathless modules with that name are ambiguous and do not match.
+    /// </summary>
+    public static LoadedModuleInfo? FindMatchingModule(IReadOnlyList<LoadedModuleInfo> modules, string path)
+    {
+        foreach (LoadedModuleInfo module in modules)
+        {
+            if (SameModulePath(module.FullPath, path))
+            {
+                return module;
+            }
+        }
+
+        string name = Path.GetFileName(path);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        LoadedModuleInfo? match = null;
+        foreach (LoadedModuleInfo module in modules)
+        {
+            if (!string.IsNullOrWhiteSpace(module.FullPath)
+                || !string.Equals(module.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (match is not null)
+            {
+                return null;
+            }
+
+            match = module;
+        }
+
+        return match;
+    }
+
     private static int CountModulePaths(IReadOnlyList<string> dllPaths)
     {
         int count = 0;
