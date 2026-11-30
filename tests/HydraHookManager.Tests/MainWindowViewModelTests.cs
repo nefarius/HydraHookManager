@@ -16,7 +16,7 @@ public class MainWindowViewModelTests
     private readonly FakeInjectionStateService _ledger = new();
     private readonly FakeDllInspector _dlls = new();
 
-    private MainWindowViewModel CreateViewModel()
+    private MainWindowViewModel CreateViewModel(IEngineStateService? engine = null)
     {
         return new MainWindowViewModel(
             _processes,
@@ -28,10 +28,10 @@ public class MainWindowViewModelTests
             _modules,
             _ledger,
             _dlls,
-            new EngineStateService());
+            engine ?? new EngineStateService());
     }
 
-    private async Task<MainWindowViewModel> CreateLoadedViewModelAsync()
+    private async Task<MainWindowViewModel> CreateLoadedViewModelAsync(IEngineStateService? engine = null)
     {
         _processes.Processes =
         [
@@ -44,7 +44,7 @@ public class MainWindowViewModelTests
             _processes.LiveCreationTimes[process.Id] = process.CreationTime!.Value;
         }
 
-        MainWindowViewModel viewModel = CreateViewModel();
+        MainWindowViewModel viewModel = CreateViewModel(engine);
         await viewModel.RefreshAsync();
         return viewModel;
     }
@@ -1341,6 +1341,58 @@ public class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task Watch_auto_inject_records_a_rehooked_dll_in_the_ledger()
+    {
+        FakeEngineStateService engine = new();
+        MainWindowViewModel viewModel = await CreateLoadedViewModelAsync(engine);
+        viewModel.AddDlls([@"C:\a.dll"]);
+        _modules.Result = RehookableModuleScan(@"C:\a.dll", 0x1000);
+        viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\launchme.exe", Trigger = WatchTrigger.OnLaunch });
+        _processes.Processes.Add(TestData.Process(40, "launchme.exe", window: "Play", created: 9000, exePath: @"C:\Games\launchme.exe"));
+        _processes.LiveCreationTimes[40] = 9000;
+        await viewModel.RefreshAsync();
+
+        Assert.Empty(_injector.Calls);
+        Assert.Equal((40, (nuint)0x1000), Assert.Single(engine.Rehooks));
+        InjectionLedgerEntry entry = Assert.Single(_ledger.Current.Entries);
+        Assert.Equal(40, entry.ProcessId);
+        Assert.Equal([@"C:\a.dll"], entry.DllPaths);
+    }
+
+    [Fact]
+    public async Task A_finished_auto_inject_records_rehooked_dlls_when_the_watch_was_replaced()
+    {
+        TaskCompletionSource<InjectResult> gate = new();
+        _injector.InjectGate = gate.Task;
+        FakeEngineStateService engine = new();
+        MainWindowViewModel viewModel = await CreateLoadedViewModelAsync(engine);
+        viewModel.AddDlls([@"C:\a.dll", @"C:\b.dll"]);
+        _modules.Result = RehookableModuleScan(@"C:\a.dll", 0x1000);
+        viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\launchme.exe", Trigger = WatchTrigger.OnLaunch });
+        _processes.Processes.Add(TestData.Process(40, "launchme.exe", window: "Play", created: 9000, exePath: @"C:\Games\launchme.exe"));
+        _processes.LiveCreationTimes[40] = 9000;
+        await viewModel.RefreshAsync();
+
+        Assert.True(viewModel.IsOperationRunning);
+        Assert.Equal((40, (nuint)0x1000), Assert.Single(engine.Rehooks));
+        Assert.Contains(_ledger.Current.Entries, entry =>
+            entry.ProcessId == 40 && entry.DllPaths.Contains(@"C:\a.dll", StringComparer.OrdinalIgnoreCase));
+
+        viewModel.DisarmWatch();
+        viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\other.exe", Trigger = WatchTrigger.OnLaunch });
+        gate.SetResult(new InjectResult(true, "injected", ""));
+        for (int attempt = 0; viewModel.IsOperationRunning && attempt < 50; attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.False(viewModel.IsOperationRunning);
+        InjectionLedgerEntry entry = Assert.Single(_ledger.Current.Entries, item => item.ProcessId == 40);
+        Assert.Contains(@"C:\a.dll", entry.DllPaths, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(@"C:\b.dll", entry.DllPaths, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Replacing_a_watch_does_not_inject_the_previous_target()
     {
         MainWindowViewModel viewModel = await CreateLoadedViewModelAsync();
@@ -1624,6 +1676,24 @@ public class MainWindowViewModelTests
         Assert.Equal(25, viewModel.SelectedProfileDelayMs);
         Assert.Equal("", viewModel.WatchTarget);
         Assert.False(viewModel.IsWatchArmed);
+    }
+
+    private static ModuleScanResult RehookableModuleScan(string path, nuint baseAddress)
+    {
+        return new ModuleScanResult(
+            ProcessAccessState.Accessible,
+            [new LoadedModuleInfo(Path.GetFileName(path), path, baseAddress, 4096)],
+            "D3D12",
+            new Dictionary<nuint, EngineStatusSnapshot>
+            {
+                [baseAddress] = new(
+                    EngineLifecycleState.Stopped,
+                    EngineShutdownOrigin.PostQuitMessage,
+                    8,
+                    1,
+                    EngineStatusFlags.RehookSupported,
+                    1)
+            });
     }
 }
 

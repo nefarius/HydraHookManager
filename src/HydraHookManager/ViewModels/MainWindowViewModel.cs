@@ -2061,6 +2061,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             injectPaths.Add(dll);
         }
 
+        if (rehooked.Count > 0)
+        {
+            RememberInjection(process, rehooked, eject: false);
+        }
+
         if (stopped.Count > 0 && injectPaths.Count == 0 && rehooked.Count == 0 && already.Count == 0)
         {
             string name = Path.GetFileName(stopped[0]);

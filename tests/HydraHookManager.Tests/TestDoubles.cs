@@ -160,6 +160,25 @@ internal sealed class FakeDllInspector : IDllInspectorService
     }
 }
 
+internal sealed class FakeEngineStateService : IEngineStateService
+{
+    public bool RehookResult { get; set; } = true;
+
+    public List<(int ProcessId, nuint ModuleBase)> Rehooks { get; } = [];
+
+    public bool TryReadStatus(int processId, nuint moduleBaseAddress, out EngineStatusSnapshot snapshot)
+    {
+        snapshot = default;
+        return false;
+    }
+
+    public bool TrySignalRehook(int processId, nuint moduleBaseAddress)
+    {
+        Rehooks.Add((processId, moduleBaseAddress));
+        return RehookResult;
+    }
+}
+
 internal sealed class FakeInjectionStateService : IInjectionStateService
 {
     public InjectionStateData Current { get; } = new();
