@@ -399,11 +399,6 @@ public class NavigationLayoutTests
         {
             try
             {
-                if (Application.Current is null)
-                {
-                    Application.ResourceAssembly = typeof(MainWindow).Assembly;
-                }
-
                 Application app = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new ThemesDictionary { Theme = ApplicationTheme.Dark });
                 app.Resources.MergedDictionaries.Add(new ControlsDictionary());
