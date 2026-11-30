@@ -50,6 +50,40 @@ public class DemoToolsAndProfileTests
     }
 
     [Fact]
+    public void Shipped_Gothic_1_Remake_profile_matches_a_locksmith_export()
+    {
+        InjectionProfile profile = new()
+        {
+            Name = ProfilePolicy.LegacyGothicProfileName,
+            Dlls = [new DllEntrySetting { Path = @"C:\Demos\HydraHook-Locksmith.dll", IsChecked = true }],
+            Watch = new WatchConfig
+            {
+                Target = @"D:\Steam\Gothic\G1R\Binaries\Win64\G1R-Win64-Shipping.exe",
+                Trigger = WatchTrigger.WaitForWindow
+            }
+        };
+
+        Assert.True(PortableProfile.TryCreate(profile, out PortableProfile? exported, out string? error));
+        Assert.Null(error);
+
+        string path = Path.Combine(AppContext.BaseDirectory, "Profiles", PortableProfile.Gothic1RemakeFileName);
+        PortableProfile shipped = PortableProfile.Read(path);
+        PortableProfile expected = PortableProfile.CreateGothic1RemakeLocksmith();
+
+        Assert.Equal(expected.Version, shipped.Version);
+        Assert.Equal(expected.Name, shipped.Name);
+        Assert.Equal(expected.Tools, shipped.Tools);
+        Assert.Equal(expected.Watch!.Target, shipped.Watch!.Target);
+        Assert.Equal(expected.Watch.Trigger, shipped.Watch.Trigger);
+        Assert.Equal(expected.Watch.DelayMs, shipped.Watch.DelayMs);
+        Assert.Equal(exported!.Name, shipped.Name);
+        Assert.Equal(exported.Tools, shipped.Tools);
+        Assert.Equal(exported.Watch!.Target, shipped.Watch.Target);
+        Assert.Equal(exported.Watch.Trigger, shipped.Watch.Trigger);
+        Assert.Equal(exported.Watch.DelayMs, shipped.Watch.DelayMs);
+    }
+
+    [Fact]
     public void Export_maps_demo_tools_and_strips_the_watch_path()
     {
         InjectionProfile profile = new()

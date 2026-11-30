@@ -8,6 +8,8 @@ namespace HydraHookManager.Models;
 internal sealed class PortableProfile
 {
     public const string Extension = ".hhprofile";
+    public const string Gothic1RemakeFileName = "Gothic-1-Remake-Locksmith.hhprofile";
+    public const string Gothic1RemakeExecutable = "G1R-Win64-Shipping.exe";
     private const int MaxBytes = 32 * 1024;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -21,6 +23,22 @@ internal sealed class PortableProfile
     public string Name { get; init; } = "";
     public string[] Tools { get; init; } = [];
     public WatchConfig? Watch { get; init; }
+
+    internal static PortableProfile CreateGothic1RemakeLocksmith()
+    {
+        return new PortableProfile
+        {
+            Version = 1,
+            Name = ProfilePolicy.LegacyGothicProfileName,
+            Tools = ["locksmith"],
+            Watch = new WatchConfig
+            {
+                Target = Gothic1RemakeExecutable,
+                Trigger = WatchTrigger.WaitForWindow,
+                DelayMs = 0
+            }
+        };
+    }
 
     internal static PortableProfile Read(string path)
     {

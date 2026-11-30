@@ -58,6 +58,7 @@ Windows GUI for injecting DLLs into, and ejecting them from, running processes. 
 4. Extract to a writable folder and run `HydraHookManager.exe`.
 5. On **Processes**, select a process, add DLLs, click **Inject** (or **Eject** to unload them).
 6. On **Profiles**, create or import a profile, set the target executable, check DLLs, then **Inject into running target** or **Arm watch**. Use **Stop** on the banner to disarm it.
+7. For Gothic 1 Remake, import `Profiles/Gothic-1-Remake-Locksmith.hhprofile` from the extracted zip after **Download demo tools**. The watch target is `G1R-Win64-Shipping.exe`.
 
 ### Demo tools and profiles
 
@@ -79,6 +80,8 @@ Use **Import…** / **Export…** on the Profiles page, or open a `.hhprofile` f
 ```
 
 Tool IDs are `imgui`, `fps`, `directxtk`, `opencv`, and `locksmith`. `watch` is optional. Saved profile names must be unique.
+
+The release also publishes `Gothic-1-Remake-Locksmith.hhprofile` next to the zip. It is the Locksmith overlay for Gothic 1 Remake (`G1R-Win64-Shipping.exe`, wait for window). Gothic is a trademark of its respective owners; this profile is an unofficial HydraHook overlay helper.
 
 Data locations (`%LocalAppData%\HydraHookManager`):
 
@@ -119,7 +122,7 @@ Notes:
 
 - Gitleaks and Semgrep scans.
 - Restore, build, test, NuGet vulnerability scan, publish.
-- On tags only: verify the tagged commit is on `master` and matches the MinVer version, sign `HydraHookManager.exe` and `HydraHookManager.dll` with [SignRelay](https://github.com/nefarius/SignRelay), package the ZIP and `checksums.txt`, mirror to Buildbot, publish a GitHub Release.
+- On tags only: verify the tagged commit is on `master` and matches the MinVer version, sign `HydraHookManager.exe` and `HydraHookManager.dll` with [SignRelay](https://github.com/nefarius/SignRelay), package the ZIP, `Gothic-1-Remake-Locksmith.hhprofile`, and `checksums.txt`, mirror to Buildbot, publish a GitHub Release.
 
 Repository configuration for tagged releases:
 

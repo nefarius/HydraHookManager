@@ -117,9 +117,15 @@ jobs:
             'artifacts\publish\HydraHookManager.dll'
             'artifacts\publish\Injector\x86\Injector.exe'
             'artifacts\publish\Injector\x64\Injector.exe'
+            'artifacts\publish\Profiles\Gothic-1-Remake-Locksmith.hhprofile'
           )
           foreach ($file in $files) {
             if (-not (Test-Path -LiteralPath $file)) { throw "File not found in publish output: $file" }
+          }
+          $profile = Get-Content -LiteralPath $files[-1] -Raw -Encoding utf8 | ConvertFrom-Json
+          $tools = @($profile.tools)
+          if ($profile.version -ne 1 -or $tools -notcontains 'locksmith' -or $profile.watch.target -ne 'G1R-Win64-Shipping.exe') {
+            throw "Bundled Gothic 1 Remake profile is not a version-1 locksmith watch for G1R-Win64-Shipping.exe."
           }
           foreach ($file in $files[2..3]) {
             $sig = Get-AuthenticodeSignature -LiteralPath $file
@@ -244,9 +250,13 @@ jobs:
           $zip = "release\HydraHookManager-$env:GITHUB_REF_NAME-win-x64.zip"
           $items = Get-ChildItem -Path publish -Force | Where-Object { $_.Extension -ne '.pdb' }
           Compress-Archive -Path $items.FullName -DestinationPath $zip -Force
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          $line = "$hash  $(Split-Path $zip -Leaf)`n"
-          [System.IO.File]::WriteAllText((Join-Path $PWD 'release\checksums.txt'), $line, [System.Text.UTF8Encoding]::new($false))
+          $profile = "release\Gothic-1-Remake-Locksmith.hhprofile"
+          Copy-Item -LiteralPath "publish\Profiles\Gothic-1-Remake-Locksmith.hhprofile" -Destination $profile
+          $lines = foreach ($file in @($zip, $profile)) {
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path $file -Leaf)"
+          }
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'release\checksums.txt'), ($lines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
           Get-Content release\checksums.txt
 
       - name: Verify archive contents
@@ -261,6 +271,9 @@ jobs:
             $sig = Get-AuthenticodeSignature -LiteralPath $path
             if ($sig.Status -ne 'Valid') { throw "Archive file $file is not validly signed (Status=$($sig.Status))." }
           }
+          $profile = Join-Path $staging 'Profiles\Gothic-1-Remake-Locksmith.hhprofile'
+          if (-not (Test-Path -LiteralPath $profile)) { throw 'Archive is missing Profiles\Gothic-1-Remake-Locksmith.hhprofile' }
+          if (-not (Test-Path -LiteralPath 'release\Gothic-1-Remake-Locksmith.hhprofile')) { throw 'Release folder is missing Gothic-1-Remake-Locksmith.hhprofile' }
 
       - name: Upload release artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -335,6 +348,7 @@ jobs:
           files: |
             release/HydraHookManager-*-win-x64.zip
             release/checksums.txt
+            release/*.hhprofile
           fail_on_unmatched_files: true
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}

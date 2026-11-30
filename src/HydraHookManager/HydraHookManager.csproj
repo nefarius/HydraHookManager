@@ -34,6 +34,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>Injector\x64\Injector.exe</Link>
     </Content>
+    <Content Include="Resources\Profiles\Gothic-1-Remake-Locksmith.hhprofile">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>Profiles\Gothic-1-Remake-Locksmith.hhprofile</Link>
+    </Content>
   </ItemGroup>
 
   <ItemGroup>
