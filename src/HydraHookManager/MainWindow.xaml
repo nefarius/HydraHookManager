@@ -7,7 +7,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         Title="HydraHook Manager"
-        Icon="pack://application:,,,/Assets/HydraHook.ico"
+        Icon="pack://application:,,,/HydraHookManager;component/Assets/HydraHook.ico"
         Height="640"
         Width="1120"
         MinHeight="560"
@@ -27,12 +27,11 @@
                      Height="32"
                      Padding="12,0,8,0"
                      FontSize="14"
-                     Icon="{ui:ImageIcon 'pack://application:,,,/Assets/HydraHook.ico'}" />
+                     Icon="{ui:ImageIcon 'pack://application:,,,/HydraHookManager;component/Assets/HydraHook.ico'}" />
         <Grid Grid.Row="1" Margin="16,8,16,16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
@@ -87,6 +86,11 @@
                         </ui:NavigationViewItem.Icon>
                     </ui:NavigationViewItem>
                 </ui:NavigationView.FooterMenuItems>
+                <ui:NavigationView.ContentOverlay>
+                    <Grid ClipToBounds="True">
+                        <ui:SnackbarPresenter x:Name="SnackbarPresenter" />
+                    </Grid>
+                </ui:NavigationView.ContentOverlay>
             </ui:NavigationView>
 
             <Grid Grid.Row="2" Margin="0,12,0,0">
@@ -114,8 +118,7 @@
                 </StackPanel>
             </Grid>
 
-            <ui:SnackbarPresenter x:Name="SnackbarPresenter" Grid.Row="3" />
-            <ui:ContentDialogHost x:Name="RootContentDialog" Grid.RowSpan="4" />
+            <ui:ContentDialogHost x:Name="RootContentDialog" Grid.RowSpan="3" />
         </Grid>
     </Grid>
 </ui:FluentWindow>
