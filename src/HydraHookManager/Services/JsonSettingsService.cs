@@ -8,6 +8,7 @@ namespace HydraHookManager.Services;
 public sealed class JsonSettingsService : ISettingsService
 {
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+    private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
 
     private readonly string _path;
     private readonly ILogger<JsonSettingsService>? _logger;
@@ -73,8 +74,9 @@ public sealed class JsonSettingsService : ISettingsService
             }
 
             byte[] json = File.ReadAllBytes(_path);
-            using JsonDocument document = JsonDocument.Parse(json);
-            AppSettings settings = JsonSerializer.Deserialize<AppSettings>(json, Options) ?? new AppSettings();
+            ReadOnlyMemory<byte> content = StripUtf8Bom(json);
+            using JsonDocument document = JsonDocument.Parse(content);
+            AppSettings settings = JsonSerializer.Deserialize<AppSettings>(content.Span, Options) ?? new AppSettings();
 
             // Valid JSON can still carry an explicit null collection.
             settings.DllPaths ??= [];
@@ -110,6 +112,9 @@ public sealed class JsonSettingsService : ISettingsService
             return new AppSettings();
         }
     }
+
+    private static ReadOnlyMemory<byte> StripUtf8Bom(byte[] json) =>
+        json.AsSpan().StartsWith(Utf8Bom) ? json.AsMemory(Utf8Bom.Length) : json.AsMemory();
 
     private static List<DllEntrySetting> CleanDllEntries(IEnumerable<DllEntrySetting>? entries)
     {

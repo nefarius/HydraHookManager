@@ -206,6 +206,84 @@ public class ProfileManagementTests
     }
 
     [Fact]
+    public async Task Saving_manual_dlls_over_an_armed_profile_stops_its_watch()
+    {
+        AddGame(12);
+        MainWindowViewModel viewModel = CreateViewModel();
+        viewModel.CreateProfile("Alpha");
+        viewModel.SetSelectedProfileTarget(Game);
+        viewModel.AddProfileDlls([Dll]);
+        viewModel.SelectedProfileRememberAutoLoad = true;
+        await viewModel.ArmSelectedProfileWatchCommand.ExecuteAsync(null);
+        Assert.True(viewModel.IsWatchArmed);
+
+        viewModel.AddDlls([@"C:\other.dll"]);
+        viewModel.SaveManualDllsAsProfile("Alpha");
+
+        Assert.False(viewModel.IsWatchArmed);
+        Assert.False(_settings.Current.Profiles.Single(profile => profile.Name == "Alpha").RememberAutoLoad);
+        Assert.Equal(@"C:\other.dll", Assert.Single(viewModel.ProfileDllItems).Path);
+    }
+
+    [Fact]
+    public async Task Rename_is_refused_while_an_operation_is_running()
+    {
+        TaskCompletionSource<InjectResult> gate = new();
+        _injector.InjectGate = gate.Task;
+        AddGame(12);
+        MainWindowViewModel viewModel = CreateViewModel();
+        viewModel.CreateProfile("Alpha");
+        viewModel.SetSelectedProfileTarget(Game);
+        viewModel.AddProfileDlls([Dll]);
+
+        Task running = viewModel.InjectProfileIntoRunningTargetCommand.ExecuteAsync(null);
+        for (int attempt = 0; !viewModel.IsOperationRunning && attempt < 50; attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(viewModel.IsOperationRunning);
+        viewModel.RenameSelectedProfile("Renamed");
+        Assert.Equal("Alpha", viewModel.ActiveProfileName);
+        Assert.Contains(_notifications.Messages, message =>
+            message.Message == "Wait for the current operation to finish before renaming.");
+
+        gate.SetResult(new InjectResult(true, "injected", ""));
+        await running;
+        Assert.False(viewModel.IsOperationRunning);
+    }
+
+    [Fact]
+    public async Task Profile_inject_reports_a_stopped_engine_when_another_dll_can_load()
+    {
+        AddGame(12);
+        _scanner.Result = new ModuleScanResult(
+            ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("HydraHook-FPS.dll", Dll, 0x1000, 4096)],
+            "D3D12",
+            new Dictionary<nuint, EngineStatusSnapshot>
+            {
+                [0x1000] = new(
+                    EngineLifecycleState.Stopped,
+                    EngineShutdownOrigin.PostQuitMessage,
+                    8,
+                    1,
+                    EngineStatusFlags.None,
+                    1)
+            });
+        MainWindowViewModel viewModel = CreateViewModel();
+        viewModel.CreateProfile("FPS");
+        viewModel.SetSelectedProfileTarget(Game);
+        viewModel.AddProfileDlls([Dll, @"C:\Tools\HydraHook-ImGui.dll"]);
+
+        await viewModel.InjectProfileIntoRunningTargetCommand.ExecuteAsync(null);
+
+        Assert.Equal([@"C:\Tools\HydraHook-ImGui.dll"], Assert.Single(_injector.Calls).Dlls);
+        Assert.Contains(_notifications.Messages, message =>
+            message.Message.Contains("HydraHook-FPS.dll is mapped but its engine has stopped", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Multiple_running_targets_use_the_chooser()
     {
         AddGame(12);

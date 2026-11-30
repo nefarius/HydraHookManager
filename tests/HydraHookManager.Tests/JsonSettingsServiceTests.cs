@@ -1,3 +1,4 @@
+using System.Text;
 using System.Windows;
 using HydraHookManager.Models;
 using HydraHookManager.Services;
@@ -195,8 +196,8 @@ public sealed class JsonSettingsServiceTests : IDisposable
             {
               "Profiles": [{"Name":"Demo tools","Dlls":[]}],
               "Gothic": {
-                "ExecutablePath": "D:\\\\Steam\\\\Gothic\\\\G1R\\\\Binaries\\\\Win64\\\\G1R-Win64-Shipping.exe",
-                "LocksmithPath": "C:\\\\Tools\\\\HydraHook-Locksmith.dll",
+                "ExecutablePath": "D:\\Steam\\Gothic\\G1R\\Binaries\\Win64\\G1R-Win64-Shipping.exe",
+                "LocksmithPath": "C:\\Tools\\HydraHook-Locksmith.dll",
                 "RememberAutoLoad": true
               }
             }
@@ -215,6 +216,30 @@ public sealed class JsonSettingsServiceTests : IDisposable
         writer.Current.ActiveProfileName = loaded.ActiveProfileName;
         writer.Save();
         Assert.DoesNotContain("\"Gothic\"", File.ReadAllText(SettingsPath), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_utf8_bom_is_stripped_so_existing_settings_still_load()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        byte[] json = Encoding.UTF8.GetBytes("""{"DllPaths":["C:\\kept.dll"]}""");
+        File.WriteAllBytes(SettingsPath, [0xEF, 0xBB, 0xBF, .. json]);
+
+        AppSettings loaded = new JsonSettingsService(SettingsPath).Current;
+
+        Assert.Equal([@"C:\kept.dll"], loaded.DllPaths);
+    }
+
+    [Fact]
+    public void A_json_null_file_yields_defaults()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, "null");
+
+        AppSettings loaded = new JsonSettingsService(SettingsPath).Current;
+
+        Assert.Empty(loaded.DllPaths);
+        Assert.Empty(loaded.Profiles);
     }
 
     [Fact]

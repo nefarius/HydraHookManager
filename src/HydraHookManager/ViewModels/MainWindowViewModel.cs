@@ -2077,15 +2077,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (injectPaths.Count > 0)
         {
             result = await _injectorService.InjectAsync(process.Id, ProcessListPolicy.Is64Bit(process), injectPaths);
+            if (result is { Success: true })
+            {
+                RememberInjection(process, injectPaths, eject: false);
+            }
+
             if (automatic && session is not null && !ReferenceEquals(_watchSession, session))
             {
                 return;
             }
         }
 
-        IReadOnlyList<string> managed = injectPaths.Count > 0 && result is { Success: true }
-            ? injectPaths
-            : rehooked.Count > 0 ? rehooked : already;
+        List<string> managed = [.. already, .. rehooked];
+        if (result is { Success: true })
+        {
+            managed.AddRange(injectPaths);
+        }
+
         bool ok = injectPaths.Count == 0
             ? rehooked.Count > 0 || already.Count > 0
             : result is { Success: true };
@@ -2116,18 +2124,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 : "The configured DLLs are already loaded.";
         }
 
+        if (stopped.Count > 0)
+        {
+            string stoppedNote = stopped.Count == 1
+                ? $"{Path.GetFileName(stopped[0])} is mapped but its engine has stopped. Eject it before reloading."
+                : $"{stopped.Count} mapped DLLs have a stopped engine. Eject them before reloading.";
+            messageText += Environment.NewLine + Environment.NewLine + stoppedNote;
+        }
+
         if (ok)
         {
-            IReadOnlyList<string> remembered = injectPaths.Count > 0 && result is { Success: true } ? injectPaths : managed;
-            if (injectPaths.Count > 0 && result is { Success: true })
-            {
-                RememberInjection(process, injectPaths, eject: false);
-            }
-
             if (session is not null)
             {
                 session.HandledInstances.Add(process.InstanceKey);
-                WatchPolicy.RememberManagedInjection(session, process, remembered);
+                WatchPolicy.RememberManagedInjection(session, process, managed);
             }
 
             StartModuleScan(forceAll: false, forceKey: process.InstanceKey);

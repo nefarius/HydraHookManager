@@ -225,6 +225,12 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        if (IsOperationRunning)
+        {
+            _notifications.Show("Profile", "Wait for the current operation to finish before renaming.", NotificationSeverity.Warning);
+            return;
+        }
+
         string? watched = _watchSession?.ProfileName;
         bool wasWatched = string.Equals(watched, item.Name, StringComparison.OrdinalIgnoreCase);
         item.Profile.Name = trimmed;
@@ -326,11 +332,13 @@ public sealed partial class MainWindowViewModel
             profile.Name = trimmed;
         }
 
+        bool watched = IsProfileArmed(profile.Name);
         profile.Dlls = CurrentDllEntries(DllItems);
         profile.Watch = CaptureWatchConfig();
-        if (!ProfilePolicy.CanRememberAutoLoad(profile))
+        profile.RememberAutoLoad = false;
+        if (watched)
         {
-            profile.RememberAutoLoad = false;
+            StopWatch();
         }
 
         RefreshProfileItem(profile);

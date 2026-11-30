@@ -225,6 +225,7 @@ public static class WatchPolicy
     {
         string name = Path.GetFileName(path);
         return modules.Any(module => string.Equals(module.Name, name, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(module.FullPath)
             && !ModuleInspectionPolicy.SameModulePath(module.FullPath, path));
     }
 

@@ -58,7 +58,9 @@ public static class ProfilePolicy
 
     public static InjectionProfile? TryMigrateLegacyGothic(JsonElement root, IList<InjectionProfile> profiles)
     {
-        if (!root.TryGetProperty("Gothic", out JsonElement gothic) || gothic.ValueKind != JsonValueKind.Object)
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("Gothic", out JsonElement gothic)
+            || gothic.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
