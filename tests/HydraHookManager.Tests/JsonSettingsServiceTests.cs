@@ -1,3 +1,4 @@
+using System.Text;
 using System.Windows;
 using HydraHookManager.Models;
 using HydraHookManager.Services;
@@ -188,6 +189,60 @@ public sealed class JsonSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public void Legacy_gothic_settings_become_a_normal_profile()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, """
+            {
+              "Profiles": [{"Name":"Demo tools","Dlls":[]}],
+              "Gothic": {
+                "ExecutablePath": "D:\\Steam\\Gothic\\G1R\\Binaries\\Win64\\G1R-Win64-Shipping.exe",
+                "LocksmithPath": "C:\\Tools\\HydraHook-Locksmith.dll",
+                "RememberAutoLoad": true
+              }
+            }
+            """);
+
+        AppSettings loaded = new JsonSettingsService(SettingsPath).Current;
+
+        InjectionProfile gothic = Assert.Single(loaded.Profiles, profile => profile.Name.StartsWith("Gothic", StringComparison.Ordinal));
+        Assert.Equal(@"D:\Steam\Gothic\G1R\Binaries\Win64\G1R-Win64-Shipping.exe", gothic.Watch!.Target);
+        Assert.Equal(@"C:\Tools\HydraHook-Locksmith.dll", Assert.Single(gothic.Dlls).Path);
+        Assert.False(gothic.RememberAutoLoad);
+        Assert.False(loaded.Profiles.Single(profile => profile.Name == "Demo tools").RememberAutoLoad);
+
+        JsonSettingsService writer = new(SettingsPath);
+        writer.Current.Profiles = loaded.Profiles;
+        writer.Current.ActiveProfileName = loaded.ActiveProfileName;
+        writer.Save();
+        Assert.DoesNotContain("\"Gothic\"", File.ReadAllText(SettingsPath), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_utf8_bom_is_stripped_so_existing_settings_still_load()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        byte[] json = Encoding.UTF8.GetBytes("""{"DllPaths":["C:\\kept.dll"]}""");
+        File.WriteAllBytes(SettingsPath, [0xEF, 0xBB, 0xBF, .. json]);
+
+        AppSettings loaded = new JsonSettingsService(SettingsPath).Current;
+
+        Assert.Equal([@"C:\kept.dll"], loaded.DllPaths);
+    }
+
+    [Fact]
+    public void A_json_null_file_yields_defaults()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, "null");
+
+        AppSettings loaded = new JsonSettingsService(SettingsPath).Current;
+
+        Assert.Empty(loaded.DllPaths);
+        Assert.Empty(loaded.Profiles);
+    }
+
+    [Fact]
     public void An_unknown_active_profile_name_is_cleared()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
@@ -228,8 +283,10 @@ public sealed class JsonSettingsServiceTests : IDisposable
         Directory.CreateDirectory(SettingsPath);
         JsonSettingsService service = new(SettingsPath);
 
-        Exception? thrown = Record.Exception(service.Save);
+        bool saved = true;
+        Exception? thrown = Record.Exception(() => saved = service.Save());
 
         Assert.Null(thrown);
+        Assert.False(saved);
     }
 }

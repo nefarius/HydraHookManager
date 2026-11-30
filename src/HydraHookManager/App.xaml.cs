@@ -5,8 +5,10 @@ using System.Windows;
 using System.Windows.Threading;
 using HydraHookManager.Services;
 using HydraHookManager.ViewModels;
+using HydraHookManager.Views;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Wpf.Ui.DependencyInjection;
 using Serilog;
 using Serilog.Events;
 using Wpf.Ui;
@@ -72,7 +74,10 @@ public partial class App : Application
         services.AddSingleton<IContentDialogService, ContentDialogService>();
         services.AddSingleton<INotificationService, SnackbarNotificationService>();
 
+        services.AddNavigationViewPageProvider();
         services.AddSingleton<MainWindowViewModel>();
+        services.AddSingleton<ProcessesPage>();
+        services.AddSingleton<ProfilesPage>();
         services.AddSingleton<MainWindow>();
 
         services.AddHttpClient(GitHubUpdateCheckService.ClientName, client =>

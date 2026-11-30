@@ -1,4 +1,7 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
+using CommunityToolkit.Mvvm.Input;
 using HydraHookManager.Models;
 using HydraHookManager.Services;
 
@@ -6,6 +9,47 @@ namespace HydraHookManager.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
+    public IReadOnlyList<WatchTriggerChoice> WatchTriggers { get; } =
+    [
+        new(WatchTrigger.OnLaunch, "On launch"),
+        new(WatchTrigger.WaitForWindow, "Wait for window"),
+        new(WatchTrigger.WaitForDirect3D, "Wait for Direct3D")
+    ];
+
+    public ObservableCollection<ProfileListItem> ProfileItems { get; } = [];
+
+    public ObservableCollection<DllItem> ProfileDllItems { get; } = [];
+
+    public bool HasProfiles => ProfileItems.Count > 0;
+
+    public bool HasSelectedProfile => SelectedProfileItem is not null;
+
+    public bool IsSelectedProfileWatched => IsProfileArmed(SelectedProfileItem?.Name);
+
+    public IReadOnlyList<string> ProfileNames => [.. ProfileItems.Select(item => item.Name)];
+
+    public string? ActiveProfileName
+    {
+        get => SelectedProfileItem?.Name;
+        set => SelectProfileByName(value);
+    }
+
+    public bool SelectedProfileRememberAutoLoad
+    {
+        get => SelectedProfileItem?.Profile.RememberAutoLoad ?? false;
+        set => SetSelectedProfileRememberAutoLoad(value);
+    }
+
+    /// <summary>
+    ///     Raised when the view should show the Profiles page, such as after importing a profile.
+    /// </summary>
+    public event EventHandler? NavigateToProfilesRequested;
+
+    /// <summary>
+    ///     Optional picker used when more than one running process matches the profile target.
+    /// </summary>
+    internal Func<IReadOnlyList<ProcessInfo>, Task<ProcessInfo?>>? ChooseRunningTargetAsync { get; set; }
+
     internal void DismissDemoToolsPrompt()
     {
         Settings.DismissedDemoToolsPrompt = true;
@@ -17,7 +61,6 @@ public sealed partial class MainWindowViewModel
         string? previousDirectory = Settings.DemoToolsPath;
         Settings.DemoToolsPath = directory;
         Settings.DismissedDemoToolsPrompt = true;
-        OnPropertyChanged(nameof(GothicLocksmithPath));
 
         const string profileName = "Demo tools";
         InjectionProfile? existing = FindProfile(profileName);
@@ -25,10 +68,10 @@ public sealed partial class MainWindowViewModel
         {
             existing = new InjectionProfile { Name = profileName, Dlls = InstalledDemoEntries(directory) };
             Settings.Profiles.Add(existing);
-            ProfileNames.Add(profileName);
-            if (DllItems.Count == 0 && ActiveProfileName is null)
+            AddProfileItem(existing);
+            if (SelectedProfileItem is null)
             {
-                ActiveProfileName = profileName;
+                SelectProfileByName(profileName);
             }
         }
         else if (previousDirectory is not null && existing.Dlls.All(entry =>
@@ -42,16 +85,26 @@ public sealed partial class MainWindowViewModel
                 entry.IsChecked = checkedTools.Contains(Path.GetFileName(entry.Path));
             }
 
-            if (string.Equals(ActiveProfileName, profileName, StringComparison.OrdinalIgnoreCase))
+            existing.RememberAutoLoad = false;
+            if (IsProfileArmed(profileName))
             {
-                LoadProfile(existing);
+                StopWatch();
+            }
+
+            if (string.Equals(SelectedProfileItem?.Name, profileName, StringComparison.OrdinalIgnoreCase))
+            {
+                LoadProfileEditor(existing);
+            }
+            else
+            {
+                RefreshProfileItem(existing);
             }
         }
 
         SaveSettings();
-        bool hasLocksmith = File.Exists(Path.Combine(directory, LocksmithDllName));
+        bool hasLocksmith = File.Exists(Path.Combine(directory, DemoToolsService.Tools["locksmith"]));
         _notifications.Show("Demo tools", hasLocksmith
-            ? "Installed the demo tools. Locksmith is available in the Gothic profile."
+            ? "Installed the demo tools, including Locksmith."
             : "Installed the demo tools. This HydraHook release does not include Locksmith yet.",
             NotificationSeverity.Success);
     }
@@ -74,13 +127,11 @@ public sealed partial class MainWindowViewModel
         {
             string file = DemoToolsService.Tools[tool];
             string? directory = Settings.DemoToolsPath;
-            string path = tool.Equals("locksmith", StringComparison.OrdinalIgnoreCase)
-                ? GothicLocksmithPath
-                : directory is null ? "" : Path.Combine(directory, file);
+            string path = directory is null ? "" : Path.Combine(directory, file);
             if (!Path.IsPathFullyQualified(path)
                 || _dllInspector.Inspect(path) is not { Status: DllFileStatus.Ok, Architecture: DllArchitecture.X64 })
             {
-                _notifications.Show("Import profile", $"{file} is unavailable. Download demo tools or configure Locksmith first.",
+                _notifications.Show("Import profile", $"{file} is unavailable. Download demo tools first.",
                     NotificationSeverity.Warning);
                 return;
             }
@@ -89,9 +140,672 @@ public sealed partial class MainWindowViewModel
         }
 
         StopWatch();
-        Settings.Profiles.Add(new InjectionProfile { Name = name, Dlls = entries, Watch = portable.Watch });
-        ProfileNames.Add(name);
-        ActiveProfileName = name;
+        InjectionProfile profile = new()
+        {
+            Name = name,
+            Dlls = entries,
+            Watch = portable.Watch is WatchConfig watch
+                ? new WatchConfig
+                {
+                    Target = watch.Target,
+                    Trigger = watch.Trigger,
+                    DelayMs = WatchPolicy.ClampDelayMs(watch.DelayMs)
+                }
+                : null
+        };
+        Settings.Profiles.Add(profile);
+        AddProfileItem(profile);
+        SelectProfileByName(name);
+        SaveSettings();
         _notifications.Show("Import profile", $"Imported “{name}”.", NotificationSeverity.Success);
+        NavigateToProfilesRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    public bool ExportSelectedProfile(string path)
+    {
+        InjectionProfile? profile = SelectedProfileItem?.Profile;
+        if (profile is null)
+        {
+            _notifications.Show("Export profile", "Select a profile to export.", NotificationSeverity.Warning);
+            return false;
+        }
+
+        if (!PortableProfile.TryCreate(profile, out PortableProfile? portable, out string? error) || portable is null)
+        {
+            _notifications.Show("Export profile", error ?? "Could not export this profile.", NotificationSeverity.Warning);
+            return false;
+        }
+
+        try
+        {
+            PortableProfile.Write(path, portable);
+            _notifications.Show("Export profile", $"Exported “{portable.Name}”.", NotificationSeverity.Success);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _notifications.Show("Export profile", ex.Message, NotificationSeverity.Error);
+            return false;
+        }
+    }
+
+    public void CreateProfile(string? name)
+    {
+        string trimmed = name?.Trim() ?? "";
+        if (trimmed.Length == 0)
+        {
+            _notifications.Show("Profile", "Enter a profile name.", NotificationSeverity.Warning);
+            return;
+        }
+
+        string unique = ProfilePolicy.UniqueName(Settings.Profiles, trimmed);
+        InjectionProfile profile = new() { Name = unique };
+        Settings.Profiles.Add(profile);
+        AddProfileItem(profile);
+        SelectProfileByName(unique);
+        SaveSettings();
+    }
+
+    public void RenameSelectedProfile(string? name)
+    {
+        ProfileListItem? item = SelectedProfileItem;
+        if (item is null)
+        {
+            _notifications.Show("Profile", "Select a profile to rename.", NotificationSeverity.Warning);
+            return;
+        }
+
+        string trimmed = name?.Trim() ?? "";
+        if (trimmed.Length == 0)
+        {
+            _notifications.Show("Profile", "Enter a profile name.", NotificationSeverity.Warning);
+            return;
+        }
+
+        if (!string.Equals(item.Name, trimmed, StringComparison.OrdinalIgnoreCase)
+            && FindProfile(trimmed) is not null)
+        {
+            _notifications.Show("Profile", $"A profile named “{trimmed}” already exists.", NotificationSeverity.Warning);
+            return;
+        }
+
+        if (IsOperationRunning)
+        {
+            _notifications.Show("Profile", "Wait for the current operation to finish before renaming.", NotificationSeverity.Warning);
+            return;
+        }
+
+        string oldName = item.Name;
+        item.Profile.Name = trimmed;
+        item.Refresh();
+        if (_watchSession is WatchSessionState session
+            && string.Equals(session.ProfileName, oldName, StringComparison.OrdinalIgnoreCase))
+        {
+            _watchSession = new WatchSessionState(session.Config)
+            {
+                ProfileName = trimmed,
+                ArmedDlls = session.ArmedDlls
+            };
+            foreach (ProcessInstanceKey key in session.HandledInstances)
+            {
+                _watchSession.HandledInstances.Add(key);
+            }
+
+            foreach ((ProcessInstanceKey key, long ticks) in session.ReadySinceTicks)
+            {
+                _watchSession.ReadySinceTicks[key] = ticks;
+            }
+
+            foreach ((ProcessInstanceKey key, WatchManagedInstance managed) in session.ManagedInstances)
+            {
+                _watchSession.ManagedInstances[key] = managed;
+            }
+        }
+
+        if (_pendingArm is PendingWatchArm pending
+            && string.Equals(pending.ProfileName, oldName, StringComparison.OrdinalIgnoreCase))
+        {
+            _pendingArm = pending with { ProfileName = trimmed };
+        }
+
+        OnPropertyChanged(nameof(ActiveProfileName));
+        OnPropertyChanged(nameof(ProfileNames));
+        SaveSettings();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDeleteSelectedProfile))]
+    public void DuplicateSelectedProfile()
+    {
+        InjectionProfile? source = SelectedProfileItem?.Profile;
+        if (source is null)
+        {
+            _notifications.Show("Profile", "Select a profile to duplicate.", NotificationSeverity.Warning);
+            return;
+        }
+
+        string name = ProfilePolicy.UniqueName(Settings.Profiles, source.Name + " copy");
+        InjectionProfile copy = new()
+        {
+            Name = name,
+            Dlls = source.Dlls.Select(entry => new DllEntrySetting { Path = entry.Path, IsChecked = entry.IsChecked }).ToList(),
+            Watch = source.Watch is WatchConfig watch
+                ? new WatchConfig { Target = watch.Target, Trigger = watch.Trigger, DelayMs = watch.DelayMs }
+                : null
+        };
+        Settings.Profiles.Add(copy);
+        AddProfileItem(copy);
+        SelectProfileByName(name);
+        SaveSettings();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDeleteSelectedProfile))]
+    public void DeleteSelectedProfile()
+    {
+        ProfileListItem? item = SelectedProfileItem;
+        if (item is null)
+        {
+            _notifications.Show("Profile", "Select a profile to delete.", NotificationSeverity.Warning);
+            return;
+        }
+
+        if (IsProfileArmed(item.Name))
+        {
+            StopWatch();
+        }
+
+        Settings.Profiles.Remove(item.Profile);
+        ProfileItems.Remove(item);
+        OnPropertyChanged(nameof(HasProfiles));
+        OnPropertyChanged(nameof(ProfileNames));
+        SelectProfileByName(ProfileItems.FirstOrDefault()?.Name);
+        SaveSettings();
+    }
+
+    public void SaveManualDllsAsProfile(string? name)
+    {
+        string trimmed = name?.Trim() ?? "";
+        if (trimmed.Length == 0)
+        {
+            _notifications.Show("Profile", "Enter a profile name.", NotificationSeverity.Warning);
+            return;
+        }
+
+        InjectionProfile? profile = FindProfile(trimmed);
+        if (profile is null)
+        {
+            profile = new InjectionProfile { Name = trimmed };
+            Settings.Profiles.Add(profile);
+            AddProfileItem(profile);
+        }
+        else
+        {
+            profile.Name = trimmed;
+        }
+
+        bool watched = IsProfileArmed(profile.Name);
+        profile.Dlls = CurrentDllEntries(DllItems);
+        profile.Watch = CaptureWatchConfig();
+        profile.RememberAutoLoad = false;
+        if (watched)
+        {
+            StopWatch();
+        }
+
+        RefreshProfileItem(profile);
+        SelectProfileByName(profile.Name);
+        SaveSettings();
+    }
+
+    public int AddProfileDlls(IEnumerable<string> paths)
+    {
+        if (SelectedProfileItem is null)
+        {
+            return 0;
+        }
+
+        int added = 0;
+        foreach (string path in paths)
+        {
+            if (string.IsNullOrWhiteSpace(path) || Contains(ProfileDllItems, path))
+            {
+                continue;
+            }
+
+            AddDllItem(ProfileDllItems, path, isChecked: true, OnProfileDllItemPropertyChanged);
+            added++;
+        }
+
+        if (added > 0)
+        {
+            PersistSelectedProfileDlls();
+            OnProfileEdited();
+        }
+
+        return added;
+    }
+
+    [RelayCommand]
+    public void RemoveSelectedProfileDll()
+    {
+        if (SelectedProfileDll is { } selected && ProfileDllItems.Remove(selected))
+        {
+            selected.PropertyChanged -= OnProfileDllItemPropertyChanged;
+            SelectedProfileDll = null;
+            PersistSelectedProfileDlls();
+            OnProfileEdited();
+        }
+    }
+
+    public void SetSelectedProfileTarget(string? path)
+    {
+        SelectedProfileTarget = path?.Trim() ?? "";
+    }
+
+    public Task RestoreRememberedWatchAsync()
+    {
+        InjectionProfile? profile = Settings.Profiles.FirstOrDefault(candidate => candidate.RememberAutoLoad);
+        if (profile is null || !ProfilePolicy.CanRememberAutoLoad(profile))
+        {
+            return Task.CompletedTask;
+        }
+
+        SelectProfileByName(profile.Name);
+        return ArmSelectedProfileWatchAsync();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUseSelectedProfile))]
+    private Task ArmSelectedProfileWatchAsync()
+    {
+        InjectionProfile? profile = SelectedProfileItem?.Profile;
+        WatchConfig? watch = profile?.Watch;
+        if (profile is null || watch is null || string.IsNullOrWhiteSpace(watch.Target))
+        {
+            _notifications.Show("Watch", "Choose an executable to watch.", NotificationSeverity.Warning);
+            return Task.CompletedTask;
+        }
+
+        IReadOnlyList<string> dlls = CheckedProfileDllPaths();
+        if (dlls.Count == 0)
+        {
+            _notifications.Show("Watch", "Check at least one DLL.", NotificationSeverity.Warning);
+            return Task.CompletedTask;
+        }
+
+        QueueArm(watch, dlls, profile.Name);
+        return RunRefreshAsync(userInitiated: true);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUseSelectedProfile))]
+    private async Task InjectProfileIntoRunningTargetAsync()
+    {
+        InjectionProfile? profile = SelectedProfileItem?.Profile;
+        if (profile?.Watch is not WatchConfig watch || string.IsNullOrWhiteSpace(watch.Target))
+        {
+            _notifications.Show("Profile", "Choose a target executable first.", NotificationSeverity.Warning);
+            return;
+        }
+
+        IReadOnlyList<string> dlls = CheckedProfileDllPaths();
+        if (dlls.Count == 0)
+        {
+            _notifications.Show("Profile", "Check at least one DLL.", NotificationSeverity.Warning);
+            return;
+        }
+
+        IsOperationRunning = true;
+        try
+        {
+            await RunRefreshAsync(userInitiated: true);
+            ProcessInfo[] matches = _processes.Where(process => process.CreationTime is not null
+                && WatchPolicy.MatchesTarget(process, watch.Target)).ToArray();
+            ProcessInfo? target = matches.Length switch
+            {
+                0 => null,
+                1 => matches[0],
+                _ when ChooseRunningTargetAsync is { } chooser => await chooser(matches),
+                _ => matches.FirstOrDefault(process => process == SelectedProcess)
+            };
+            if (target is null)
+            {
+                _notifications.Show("Profile", matches.Length == 0
+                    ? "Start the target application and try again."
+                    : "Select which running instance to inject into.",
+                    NotificationSeverity.Warning);
+                return;
+            }
+
+            WatchSessionState? session = IsProfileArmed(profile.Name) ? _watchSession : null;
+            await InjectConfiguredDllsAsync(target, dlls, session, automatic: false);
+        }
+        finally
+        {
+            IsOperationRunning = false;
+        }
+    }
+
+    private bool CanDeleteSelectedProfile()
+    {
+        return SelectedProfileItem is not null;
+    }
+
+    private bool CanUseSelectedProfile()
+    {
+        return !IsOperationRunning && SelectedProfileItem is not null;
+    }
+
+    partial void OnSelectedProfileItemChanged(ProfileListItem? value)
+    {
+        LoadProfileEditor(value?.Profile);
+        if (!_suppressProfileApply)
+        {
+            SaveSettings();
+        }
+    }
+
+    partial void OnSelectedProfileTargetChanged(string value)
+    {
+        _ = value;
+        OnProfileEdited();
+    }
+
+    partial void OnSelectedProfileTriggerChanged(WatchTrigger value)
+    {
+        _ = value;
+        OnProfileEdited();
+    }
+
+    partial void OnSelectedProfileDelayMsChanged(int value)
+    {
+        int clamped = WatchPolicy.ClampDelayMs(value);
+        if (clamped != value)
+        {
+            SelectedProfileDelayMs = clamped;
+            return;
+        }
+
+        OnProfileEdited();
+    }
+
+    private void SelectProfileByName(string? name)
+    {
+        ProfileListItem? match = string.IsNullOrWhiteSpace(name)
+            ? null
+            : ProfileItems.FirstOrDefault(item =>
+                string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (!ReferenceEquals(SelectedProfileItem, match))
+        {
+            SelectedProfileItem = match;
+            return;
+        }
+
+        LoadProfileEditor(match?.Profile);
+    }
+
+    private void AddProfileItem(InjectionProfile profile)
+    {
+        ProfileItems.Add(new ProfileListItem(profile) { IsArmed = IsProfileArmed(profile.Name) });
+        OnPropertyChanged(nameof(HasProfiles));
+        OnPropertyChanged(nameof(ProfileNames));
+        DeleteSelectedProfileCommand.NotifyCanExecuteChanged();
+    }
+
+    private void LoadProfileList()
+    {
+        ProfileItems.Clear();
+        foreach (InjectionProfile profile in Settings.Profiles)
+        {
+            if (!string.IsNullOrWhiteSpace(profile.Name))
+            {
+                ProfileItems.Add(new ProfileListItem(profile));
+            }
+        }
+
+        OnPropertyChanged(nameof(HasProfiles));
+        OnPropertyChanged(nameof(ProfileNames));
+        SelectProfileByName(Settings.ActiveProfileName);
+        RefreshProfileWatchState();
+    }
+
+    private void LoadProfileEditor(InjectionProfile? profile)
+    {
+        _suppressProfileApply = true;
+        try
+        {
+            ClearDllItems(ProfileDllItems, OnProfileDllItemPropertyChanged);
+            SelectedProfileDll = null;
+            if (profile is null)
+            {
+                SelectedProfileTarget = "";
+                SelectedProfileTrigger = WatchTrigger.WaitForWindow;
+                SelectedProfileDelayMs = 0;
+            }
+            else
+            {
+                LoadDllEntries(ProfileDllItems, profile.Dlls, OnProfileDllItemPropertyChanged);
+                if (profile.Watch is WatchConfig watch && !string.IsNullOrWhiteSpace(watch.Target))
+                {
+                    SelectedProfileTarget = watch.Target;
+                    SelectedProfileTrigger = Enum.IsDefined(watch.Trigger) ? watch.Trigger : WatchTrigger.WaitForWindow;
+                    SelectedProfileDelayMs = WatchPolicy.ClampDelayMs(watch.DelayMs);
+                }
+                else
+                {
+                    SelectedProfileTarget = "";
+                    SelectedProfileTrigger = WatchTrigger.WaitForWindow;
+                    SelectedProfileDelayMs = 0;
+                }
+            }
+        }
+        finally
+        {
+            _suppressProfileApply = false;
+        }
+
+        OnPropertyChanged(nameof(HasSelectedProfile));
+        OnPropertyChanged(nameof(ActiveProfileName));
+        OnPropertyChanged(nameof(SelectedProfileRememberAutoLoad));
+        OnPropertyChanged(nameof(IsSelectedProfileWatched));
+        UpdateProfileDllSelectionSummary();
+        DeleteSelectedProfileCommand.NotifyCanExecuteChanged();
+        DuplicateSelectedProfileCommand.NotifyCanExecuteChanged();
+        ArmSelectedProfileWatchCommand.NotifyCanExecuteChanged();
+        InjectProfileIntoRunningTargetCommand.NotifyCanExecuteChanged();
+    }
+
+    private void PersistSelectedProfileDlls()
+    {
+        if (SelectedProfileItem is null)
+        {
+            return;
+        }
+
+        SelectedProfileItem.Profile.Dlls = CurrentDllEntries(ProfileDllItems);
+        UpdateProfileDllSelectionSummary();
+    }
+
+    private void PersistSelectedProfileWatch()
+    {
+        if (SelectedProfileItem is null)
+        {
+            return;
+        }
+
+        string target = SelectedProfileTarget.Trim();
+        SelectedProfileItem.Profile.Watch = string.IsNullOrWhiteSpace(target)
+            ? null
+            : new WatchConfig
+            {
+                Target = target,
+                Trigger = SelectedProfileTrigger,
+                DelayMs = WatchPolicy.ClampDelayMs(SelectedProfileDelayMs)
+            };
+        SelectedProfileItem.Refresh();
+    }
+
+    private void SetSelectedProfileRememberAutoLoad(bool value)
+    {
+        InjectionProfile? profile = SelectedProfileItem?.Profile;
+        if (profile is null)
+        {
+            OnPropertyChanged(nameof(SelectedProfileRememberAutoLoad));
+            return;
+        }
+
+        if (value == profile.RememberAutoLoad)
+        {
+            return;
+        }
+
+        if (value)
+        {
+            PersistSelectedProfileWatch();
+            PersistSelectedProfileDlls();
+            if (!ProfilePolicy.CanRememberAutoLoad(profile))
+            {
+                OnPropertyChanged(nameof(SelectedProfileRememberAutoLoad));
+                _notifications.Show("Profile", "Choose a target executable and check at least one DLL first.",
+                    NotificationSeverity.Warning);
+                return;
+            }
+
+            foreach (InjectionProfile other in Settings.Profiles)
+            {
+                other.RememberAutoLoad = false;
+            }
+
+            profile.RememberAutoLoad = true;
+        }
+        else
+        {
+            profile.RememberAutoLoad = false;
+        }
+
+        foreach (ProfileListItem item in ProfileItems)
+        {
+            item.Refresh();
+        }
+
+        OnPropertyChanged(nameof(SelectedProfileRememberAutoLoad));
+        SaveSettings();
+    }
+
+    private void OnProfileEdited()
+    {
+        if (_suppressProfileApply || SelectedProfileItem is null)
+        {
+            return;
+        }
+
+        PersistSelectedProfileWatch();
+        PersistSelectedProfileDlls();
+        InjectionProfile profile = SelectedProfileItem.Profile;
+        bool watched = IsProfileArmed(profile.Name);
+        if (profile.RememberAutoLoad)
+        {
+            profile.RememberAutoLoad = false;
+            SelectedProfileItem.Refresh();
+            OnPropertyChanged(nameof(SelectedProfileRememberAutoLoad));
+        }
+
+        if (watched)
+        {
+            StopWatch();
+        }
+
+        SaveSettings();
+        UpdateProfileDllSelectionSummary();
+    }
+
+    private void OnProfileDllItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(DllItem.IsChecked))
+        {
+            return;
+        }
+
+        PersistSelectedProfileDlls();
+        OnProfileEdited();
+    }
+
+    private void RefreshProfileItem(InjectionProfile profile)
+    {
+        ProfileListItem? item = ProfileItems.FirstOrDefault(candidate => ReferenceEquals(candidate.Profile, profile)
+            || string.Equals(candidate.Name, profile.Name, StringComparison.OrdinalIgnoreCase));
+        item?.Refresh();
+        if (ReferenceEquals(SelectedProfileItem?.Profile, profile)
+            || string.Equals(SelectedProfileItem?.Name, profile.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!ReferenceEquals(SelectedProfileItem?.Profile, profile) && item is not null)
+            {
+                LoadProfileEditor(profile);
+            }
+            else
+            {
+                OnPropertyChanged(nameof(SelectedProfileRememberAutoLoad));
+                SelectedProfileItem?.Refresh();
+            }
+        }
+    }
+
+    private void RefreshProfileWatchState()
+    {
+        foreach (ProfileListItem item in ProfileItems)
+        {
+            item.IsArmed = IsProfileArmed(item.Name);
+        }
+
+        OnPropertyChanged(nameof(IsSelectedProfileWatched));
+        ArmSelectedProfileWatchCommand.NotifyCanExecuteChanged();
+        InjectProfileIntoRunningTargetCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool IsProfileArmed(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        if (_watchSession?.ProfileName is string armed
+            && string.Equals(armed, name, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return _pendingArm?.ProfileName is string pending
+               && string.Equals(pending, name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private IReadOnlyList<string> CheckedProfileDllPaths()
+    {
+        RefreshDllInspections(ProfileDllItems);
+        return [.. ProfileDllItems.Where(item => item.IsChecked && item.FileStatus == DllFileStatus.Ok).Select(item => item.Path)];
+    }
+
+    private void UpdateProfileDllSelectionSummary()
+    {
+        if (ProfileDllItems.Count == 0)
+        {
+            ProfileDllSelectionSummary = "Add DLLs to this profile.";
+            return;
+        }
+
+        int checkedCount = ProfileDllItems.Count(item => item.IsChecked);
+        ProfileDllSelectionSummary = $"{checkedCount} checked.";
+    }
+
+    private void ClearRememberedAutoLoad(InjectionProfile profile)
+    {
+        if (!profile.RememberAutoLoad)
+        {
+            return;
+        }
+
+        profile.RememberAutoLoad = false;
+        RefreshProfileItem(profile);
+        if (string.Equals(SelectedProfileItem?.Name, profile.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            OnPropertyChanged(nameof(SelectedProfileRememberAutoLoad));
+        }
     }
 }

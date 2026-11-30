@@ -16,7 +16,7 @@ public class MainWindowViewModelTests
     private readonly FakeInjectionStateService _ledger = new();
     private readonly FakeDllInspector _dlls = new();
 
-    private MainWindowViewModel CreateViewModel()
+    private MainWindowViewModel CreateViewModel(IEngineStateService? engine = null)
     {
         return new MainWindowViewModel(
             _processes,
@@ -28,10 +28,10 @@ public class MainWindowViewModelTests
             _modules,
             _ledger,
             _dlls,
-            new EngineStateService());
+            engine ?? new EngineStateService());
     }
 
-    private async Task<MainWindowViewModel> CreateLoadedViewModelAsync()
+    private async Task<MainWindowViewModel> CreateLoadedViewModelAsync(IEngineStateService? engine = null)
     {
         _processes.Processes =
         [
@@ -44,7 +44,7 @@ public class MainWindowViewModelTests
             _processes.LiveCreationTimes[process.Id] = process.CreationTime!.Value;
         }
 
-        MainWindowViewModel viewModel = CreateViewModel();
+        MainWindowViewModel viewModel = CreateViewModel(engine);
         await viewModel.RefreshAsync();
         return viewModel;
     }
@@ -1190,6 +1190,19 @@ public class MainWindowViewModelTests
         Assert.Equal(2, _settings.SaveCount);
     }
 
+    [Fact]
+    public void SaveSettings_warns_when_the_file_cannot_be_written()
+    {
+        _settings.SaveSucceeds = false;
+        MainWindowViewModel viewModel = CreateViewModel();
+
+        viewModel.SaveSettings();
+
+        Assert.Contains(_notifications.Messages, message =>
+            message.Title == "Settings"
+            && message.Message.Contains("Could not save settings", StringComparison.Ordinal));
+    }
+
     private sealed class ThrowingProcessService : IProcessService
     {
         public Task<IReadOnlyList<ProcessInfo>> GetProcessesAsync(CancellationToken cancellationToken = default)
@@ -1328,6 +1341,57 @@ public class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task Watch_auto_inject_records_a_rehooked_dll_in_the_ledger()
+    {
+        FakeEngineStateService engine = new();
+        MainWindowViewModel viewModel = await CreateLoadedViewModelAsync(engine);
+        viewModel.AddDlls([@"C:\a.dll"]);
+        _modules.ResultsByProcess[40] = RehookableModuleScan(@"C:\a.dll", 0x1000);
+        viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\launchme.exe", Trigger = WatchTrigger.OnLaunch });
+        _processes.Processes.Add(TestData.Process(40, "launchme.exe", window: "Play", created: 9000, exePath: @"C:\Games\launchme.exe"));
+        _processes.LiveCreationTimes[40] = 9000;
+        await viewModel.RefreshAsync();
+
+        Assert.Empty(_injector.Calls);
+        Assert.Equal((40, (nuint)0x1000), Assert.Single(engine.Rehooks));
+        InjectionLedgerEntry entry = Assert.Single(_ledger.Current.Entries, item => item.ProcessId == 40);
+        Assert.Equal([@"C:\a.dll"], entry.DllPaths);
+    }
+
+    [Fact]
+    public async Task A_finished_auto_inject_records_rehooked_dlls_when_the_watch_was_replaced()
+    {
+        TaskCompletionSource<InjectResult> gate = new();
+        _injector.InjectGate = gate.Task;
+        FakeEngineStateService engine = new();
+        MainWindowViewModel viewModel = await CreateLoadedViewModelAsync(engine);
+        viewModel.AddDlls([@"C:\a.dll", @"C:\b.dll"]);
+        _modules.ResultsByProcess[40] = RehookableModuleScan(@"C:\a.dll", 0x1000);
+        viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\launchme.exe", Trigger = WatchTrigger.OnLaunch });
+        _processes.Processes.Add(TestData.Process(40, "launchme.exe", window: "Play", created: 9000, exePath: @"C:\Games\launchme.exe"));
+        _processes.LiveCreationTimes[40] = 9000;
+        await viewModel.RefreshAsync();
+
+        Assert.True(viewModel.IsOperationRunning);
+        Assert.Equal((40, (nuint)0x1000), Assert.Single(engine.Rehooks));
+        Assert.Contains(_ledger.Current.Entries, entry =>
+            entry.ProcessId == 40 && entry.DllPaths.Contains(@"C:\a.dll", StringComparer.OrdinalIgnoreCase));
+
+        viewModel.DisarmWatch();
+        viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\other.exe", Trigger = WatchTrigger.OnLaunch });
+        gate.SetResult(new InjectResult(true, "injected", ""));
+        for (int attempt = 0; viewModel.IsOperationRunning && attempt < 50; attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.False(viewModel.IsOperationRunning);
+        InjectionLedgerEntry entry = Assert.Single(_ledger.Current.Entries, item => item.ProcessId == 40);
+        Assert.Contains(@"C:\a.dll", entry.DllPaths, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(@"C:\b.dll", entry.DllPaths, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Replacing_a_watch_does_not_inject_the_previous_target()
     {
         MainWindowViewModel viewModel = await CreateLoadedViewModelAsync();
@@ -1421,6 +1485,70 @@ public class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task Watch_auto_inject_reports_a_stopped_engine_when_another_dll_can_load()
+    {
+        MainWindowViewModel viewModel = await CreateLoadedViewModelAsync();
+        viewModel.AddDlls([@"C:\a.dll", @"C:\b.dll"]);
+        _modules.Result = new ModuleScanResult(
+            ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("a.dll", @"C:\a.dll", 0x1000, 4096)],
+            "D3D12",
+            new Dictionary<nuint, EngineStatusSnapshot>
+            {
+                [0x1000] = new(
+                    EngineLifecycleState.Stopped,
+                    EngineShutdownOrigin.PostQuitMessage,
+                    8,
+                    1,
+                    EngineStatusFlags.None,
+                    1)
+            });
+        viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\launchme.exe", Trigger = WatchTrigger.OnLaunch });
+        _processes.Processes.Add(TestData.Process(40, "launchme.exe", window: "Play", created: 9000, exePath: @"C:\Games\launchme.exe"));
+        _processes.LiveCreationTimes[40] = 9000;
+        await viewModel.RefreshAsync();
+
+        Assert.Equal([@"C:\b.dll"], Assert.Single(_injector.Calls).Dlls);
+        Assert.Contains("Still watching.", viewModel.WatchStatusText, StringComparison.Ordinal);
+        Assert.Contains(_notifications.Messages, message =>
+            message.Title == "Watch"
+            && message.Message.Contains("a.dll is mapped but its engine has stopped", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Watch_auto_inject_keeps_already_loaded_dlls_when_injection_fails()
+    {
+        _injector.Result = new InjectResult(false, "failed", "");
+        MainWindowViewModel viewModel = await CreateLoadedViewModelAsync();
+        viewModel.AddDlls([@"C:\a.dll", @"C:\b.dll"]);
+        _modules.Result = new ModuleScanResult(
+            ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("a.dll", @"C:\a.dll", 0x1000, 4096)],
+            "D3D12");
+        viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\launchme.exe", Trigger = WatchTrigger.OnLaunch });
+        _processes.Processes.Add(TestData.Process(40, "launchme.exe", window: "Play", created: 9000, exePath: @"C:\Games\launchme.exe"));
+        _processes.LiveCreationTimes[40] = 9000;
+        await viewModel.RefreshAsync();
+        for (int attempt = 0; viewModel.IsOperationRunning && attempt < 50; attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Equal([@"C:\b.dll"], Assert.Single(_injector.Calls).Dlls);
+        _injector.Result = new InjectResult(true, "injected", "");
+        _modules.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D12");
+        DateTime deadline = DateTime.UtcNow.AddSeconds(4);
+        while (DateTime.UtcNow < deadline
+               && !_injector.Calls.Any(call => call.Dlls.SequenceEqual([@"C:\a.dll"])))
+        {
+            await viewModel.RefreshAsync();
+            await Task.Delay(100);
+        }
+
+        Assert.Contains(_injector.Calls, call => call.Dlls.SequenceEqual([@"C:\a.dll"]));
+    }
+
+    [Fact]
     public async Task Watch_auto_inject_sends_only_the_dll_that_matches_the_new_process()
     {
         _dlls.Results[@"C:\x86.dll"] = new DllInspectionResult(DllFileStatus.Ok, DllArchitecture.X86);
@@ -1478,7 +1606,7 @@ public class MainWindowViewModelTests
     }
 
     [Fact]
-    public async Task Profiles_save_switch_and_delete_and_switching_disarms_watch()
+    public async Task Manual_dlls_can_be_saved_as_a_profile_without_replacing_the_process_list()
     {
         MainWindowViewModel viewModel = await CreateLoadedViewModelAsync();
         viewModel.AddDlls([@"C:\a.dll", @"C:\b.dll"]);
@@ -1486,10 +1614,10 @@ public class MainWindowViewModelTests
         viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\watched.exe", Trigger = WatchTrigger.WaitForWindow, DelayMs = 15 });
         List<string?> changedProperties = [];
         viewModel.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
-        Assert.False(viewModel.HasSavedProfiles);
-        viewModel.SaveProfile("Alpha");
-        Assert.True(viewModel.HasSavedProfiles);
-        Assert.Contains(nameof(MainWindowViewModel.HasSavedProfiles), changedProperties);
+        Assert.False(viewModel.HasProfiles);
+        viewModel.SaveManualDllsAsProfile("Alpha");
+        Assert.True(viewModel.HasProfiles);
+        Assert.Contains(nameof(MainWindowViewModel.HasProfiles), changedProperties);
 
         InjectionProfile alpha = _settings.Current.Profiles.Single(profile => profile.Name == "Alpha");
         Assert.Equal([@"C:\a.dll", @"C:\b.dll"], alpha.Dlls.Select(entry => entry.Path));
@@ -1498,28 +1626,28 @@ public class MainWindowViewModelTests
         Assert.Equal(15, alpha.Watch.DelayMs);
         Assert.True(viewModel.IsWatchArmed);
 
-        viewModel.SaveProfile("Beta");
+        viewModel.SaveManualDllsAsProfile("Beta");
         viewModel.DllItems[0].IsChecked = false;
-        viewModel.SaveProfile("Beta");
+        viewModel.SaveManualDllsAsProfile("Beta");
         viewModel.ActiveProfileName = "Alpha";
 
-        Assert.False(viewModel.IsWatchArmed);
-        Assert.True(viewModel.DllItems.Single(item => item.Path == @"C:\a.dll").IsChecked);
+        Assert.True(viewModel.IsWatchArmed);
+        Assert.False(viewModel.DllItems.Single(item => item.Path == @"C:\a.dll").IsChecked);
         Assert.False(viewModel.DllItems.Single(item => item.Path == @"C:\b.dll").IsChecked);
-        Assert.Equal(@"C:\Games\watched.exe", viewModel.WatchTarget);
+        Assert.True(viewModel.ProfileDllItems.Single(item => item.Path == @"C:\a.dll").IsChecked);
+        Assert.Equal(@"C:\Games\watched.exe", viewModel.SelectedProfileTarget);
 
-        viewModel.DeleteActiveProfile();
+        viewModel.DeleteSelectedProfile();
 
-        Assert.Null(viewModel.ActiveProfileName);
+        Assert.Equal("Beta", viewModel.ActiveProfileName);
         Assert.Equal(["Beta"], viewModel.ProfileNames);
-        Assert.True(viewModel.HasSavedProfiles);
+        Assert.True(viewModel.HasProfiles);
         Assert.DoesNotContain(_settings.Current.Profiles, profile => profile.Name == "Alpha");
 
-        viewModel.ActiveProfileName = "Beta";
         changedProperties.Clear();
-        viewModel.DeleteActiveProfile();
-        Assert.False(viewModel.HasSavedProfiles);
-        Assert.Contains(nameof(MainWindowViewModel.HasSavedProfiles), changedProperties);
+        viewModel.DeleteSelectedProfile();
+        Assert.False(viewModel.HasProfiles);
+        Assert.Contains(nameof(MainWindowViewModel.HasProfiles), changedProperties);
     }
 
     [Fact]
@@ -1539,12 +1667,32 @@ public class MainWindowViewModelTests
 
         MainWindowViewModel viewModel = CreateViewModel();
 
-        Assert.Equal(@"C:\profile.dll", Assert.Single(viewModel.DllItems).Path);
-        Assert.False(viewModel.DllItems[0].IsChecked);
-        Assert.Equal("game.exe", viewModel.WatchTarget);
-        Assert.Equal(WatchTrigger.OnLaunch, viewModel.WatchTrigger);
-        Assert.Equal(25, viewModel.WatchDelayMs);
+        Assert.Equal(@"C:\loose.dll", Assert.Single(viewModel.DllItems).Path);
+        Assert.Equal(@"C:\profile.dll", Assert.Single(viewModel.ProfileDllItems).Path);
+        Assert.False(viewModel.ProfileDllItems[0].IsChecked);
+        Assert.Equal("game.exe", viewModel.SelectedProfileTarget);
+        Assert.Equal(WatchTrigger.OnLaunch, viewModel.SelectedProfileTrigger);
+        Assert.Equal(25, viewModel.SelectedProfileDelayMs);
+        Assert.Equal("", viewModel.WatchTarget);
         Assert.False(viewModel.IsWatchArmed);
+    }
+
+    private static ModuleScanResult RehookableModuleScan(string path, nuint baseAddress)
+    {
+        return new ModuleScanResult(
+            ProcessAccessState.Accessible,
+            [new LoadedModuleInfo(Path.GetFileName(path), path, baseAddress, 4096)],
+            "D3D12",
+            new Dictionary<nuint, EngineStatusSnapshot>
+            {
+                [baseAddress] = new(
+                    EngineLifecycleState.Stopped,
+                    EngineShutdownOrigin.PostQuitMessage,
+                    8,
+                    1,
+                    EngineStatusFlags.RehookSupported,
+                    1)
+            });
     }
 }
 

@@ -204,6 +204,20 @@ public class ModuleInspectionPolicyTests
             forceKey: null);
     }
 
+    [Fact]
+    public void FindMatchingModule_prefers_an_exact_path_and_a_single_pathless_name()
+    {
+        LoadedModuleInfo pathed = Module(@"C:\mods\hook.dll");
+        LoadedModuleInfo pathless = new("hook.dll", "", 0x2000, 4096);
+        LoadedModuleInfo other = new("other.dll", "", 0x3000, 4096);
+
+        Assert.Equal(pathed, ModuleInspectionPolicy.FindMatchingModule([pathed, pathless], @"C:\mods\hook.dll"));
+        Assert.Equal(pathless, ModuleInspectionPolicy.FindMatchingModule([pathless, other], @"C:\mods\hook.dll"));
+        Assert.Null(ModuleInspectionPolicy.FindMatchingModule(
+            [pathless, new("hook.dll", "", 0x4000, 4096)], @"C:\mods\hook.dll"));
+        Assert.Null(ModuleInspectionPolicy.FindMatchingModule([other], @"C:\mods\hook.dll"));
+    }
+
     private static LoadedModuleInfo Module(string path)
     {
         return new LoadedModuleInfo(Path.GetFileName(path), path, 0, 4096);

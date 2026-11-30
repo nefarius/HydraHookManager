@@ -34,11 +34,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>Injector\x64\Injector.exe</Link>
     </Content>
-  </ItemGroup>
-
-  <ItemGroup Condition="Exists('Profiles/Gothic/HydraHook-Locksmith.dll')">
-    <Content Include="Profiles/Gothic/HydraHook-Locksmith.dll" CopyToOutputDirectory="PreserveNewest"
-             CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Resources\Profiles\Gothic-1-Remake-Locksmith.hhprofile">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>Profiles\Gothic-1-Remake-Locksmith.hhprofile</Link>
+    </Content>
   </ItemGroup>
 
   <ItemGroup>
@@ -51,6 +50,7 @@
     <PackageReference Include="Serilog.Extensions.Hosting" />
     <PackageReference Include="Serilog.Sinks.File" />
     <PackageReference Include="WPF-UI" />
+    <PackageReference Include="WPF-UI.DependencyInjection" />
   </ItemGroup>
 
   <ItemGroup>

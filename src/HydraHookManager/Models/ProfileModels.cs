@@ -24,8 +24,6 @@ public sealed class WatchConfig
     public WatchTrigger Trigger { get; set; } = WatchTrigger.WaitForWindow;
 
     public int DelayMs { get; set; }
-
-    internal string? GothicLocksmithPath { get; init; }
 }
 
 /// <summary>
@@ -38,6 +36,8 @@ public sealed class InjectionProfile
     public List<DllEntrySetting> Dlls { get; set; } = [];
 
     public WatchConfig? Watch { get; set; }
+
+    public bool RememberAutoLoad { get; set; }
 }
 
 /// <summary>

@@ -38,7 +38,9 @@ internal sealed class FakeProcessService : IProcessService
 
     public Exception? Failure { get; set; }
 
-    public Task<IReadOnlyList<ProcessInfo>> GetProcessesAsync(CancellationToken cancellationToken = default)
+    public Task? Hold { get; set; }
+
+    public async Task<IReadOnlyList<ProcessInfo>> GetProcessesAsync(CancellationToken cancellationToken = default)
     {
         GetCalls++;
         if (Failure is not null)
@@ -46,7 +48,12 @@ internal sealed class FakeProcessService : IProcessService
             throw Failure;
         }
 
-        return Task.FromResult<IReadOnlyList<ProcessInfo>>([.. Processes]);
+        if (Hold is not null)
+        {
+            await Hold.WaitAsync(cancellationToken);
+        }
+
+        return [.. Processes];
     }
 
     public Task PopulateMissingIconsAsync(IReadOnlyList<ProcessInfo> processes, CancellationToken cancellationToken = default)
@@ -153,6 +160,25 @@ internal sealed class FakeDllInspector : IDllInspectorService
     }
 }
 
+internal sealed class FakeEngineStateService : IEngineStateService
+{
+    public bool RehookResult { get; set; } = true;
+
+    public List<(int ProcessId, nuint ModuleBase)> Rehooks { get; } = [];
+
+    public bool TryReadStatus(int processId, nuint moduleBaseAddress, out EngineStatusSnapshot snapshot)
+    {
+        snapshot = default;
+        return false;
+    }
+
+    public bool TrySignalRehook(int processId, nuint moduleBaseAddress)
+    {
+        Rehooks.Add((processId, moduleBaseAddress));
+        return RehookResult;
+    }
+}
+
 internal sealed class FakeInjectionStateService : IInjectionStateService
 {
     public InjectionStateData Current { get; } = new();
@@ -171,9 +197,12 @@ internal sealed class FakeSettingsService : ISettingsService
 
     public int SaveCount { get; private set; }
 
-    public void Save()
+    public bool SaveSucceeds { get; set; } = true;
+
+    public bool Save()
     {
         SaveCount++;
+        return SaveSucceeds;
     }
 }
 

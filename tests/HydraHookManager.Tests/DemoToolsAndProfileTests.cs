@@ -49,6 +49,93 @@ public class DemoToolsAndProfileTests
         }
     }
 
+    [Fact]
+    public void Shipped_Gothic_1_Remake_profile_matches_a_locksmith_export()
+    {
+        InjectionProfile profile = new()
+        {
+            Name = ProfilePolicy.LegacyGothicProfileName,
+            Dlls = [new DllEntrySetting { Path = @"C:\Demos\HydraHook-Locksmith.dll", IsChecked = true }],
+            Watch = new WatchConfig
+            {
+                Target = @"D:\Steam\Gothic\G1R\Binaries\Win64\G1R-Win64-Shipping.exe",
+                Trigger = WatchTrigger.WaitForWindow
+            }
+        };
+
+        Assert.True(PortableProfile.TryCreate(profile, out PortableProfile? exported, out string? error));
+        Assert.Null(error);
+
+        string path = Path.Combine(AppContext.BaseDirectory, "Profiles", PortableProfile.Gothic1RemakeFileName);
+        PortableProfile shipped = PortableProfile.Read(path);
+        PortableProfile expected = PortableProfile.CreateGothic1RemakeLocksmith();
+
+        Assert.Equal(expected.Version, shipped.Version);
+        Assert.Equal(expected.Name, shipped.Name);
+        Assert.Equal(expected.Tools, shipped.Tools);
+        Assert.Equal(expected.Watch!.Target, shipped.Watch!.Target);
+        Assert.Equal(expected.Watch.Trigger, shipped.Watch.Trigger);
+        Assert.Equal(expected.Watch.DelayMs, shipped.Watch.DelayMs);
+        Assert.Equal(exported!.Name, shipped.Name);
+        Assert.Equal(exported.Tools, shipped.Tools);
+        Assert.Equal(exported.Watch!.Target, shipped.Watch.Target);
+        Assert.Equal(exported.Watch.Trigger, shipped.Watch.Trigger);
+        Assert.Equal(exported.Watch.DelayMs, shipped.Watch.DelayMs);
+    }
+
+    [Fact]
+    public void Export_maps_demo_tools_and_strips_the_watch_path()
+    {
+        InjectionProfile profile = new()
+        {
+            Name = "FPS demo",
+            Dlls =
+            [
+                new DllEntrySetting { Path = @"C:\Demos\HydraHook-FPS.dll", IsChecked = true },
+                new DllEntrySetting { Path = @"C:\mods\custom.dll", IsChecked = false }
+            ],
+            Watch = new WatchConfig
+            {
+                Target = @"C:\Games\Game.exe",
+                Trigger = WatchTrigger.WaitForDirect3D,
+                DelayMs = 10
+            }
+        };
+
+        Assert.True(PortableProfile.TryCreate(profile, out PortableProfile? portable, out string? error));
+        Assert.Null(error);
+        Assert.Equal(["fps"], portable!.Tools);
+        Assert.Equal("Game.exe", portable.Watch!.Target);
+
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, "fps.hhprofile");
+            PortableProfile.Write(path, portable);
+            PortableProfile roundTrip = PortableProfile.Read(path);
+            Assert.Equal("FPS demo", roundTrip.Name);
+            Assert.Equal(["fps"], roundTrip.Tools);
+            Assert.Equal("Game.exe", roundTrip.Watch!.Target);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Export_rejects_custom_dlls()
+    {
+        InjectionProfile profile = new()
+        {
+            Name = "Custom",
+            Dlls = [new DllEntrySetting { Path = @"C:\mods\custom.dll", IsChecked = true }]
+        };
+
+        Assert.False(PortableProfile.TryCreate(profile, out _, out string? error));
+        Assert.Contains("official demo tools", error, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData("""{"version":2,"name":"Demo","tools":["fps"]}""")]
     [InlineData("""{"version":1,"name":"Demo","tools":["../../outside.dll"]}""")]

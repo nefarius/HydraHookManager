@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Gothic 1 Remake · Locksmith",
+  "tools": ["locksmith"],
+  "watch": {
+    "target": "G1R-Win64-Shipping.exe",
+    "trigger": "WaitForWindow",
+    "delayMs": 0
+  }
+}

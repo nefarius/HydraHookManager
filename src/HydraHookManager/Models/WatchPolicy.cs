@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json.Serialization;
 
 namespace HydraHookManager.Models;
 
@@ -13,6 +14,12 @@ public sealed class WatchSessionState
     }
 
     public WatchConfig Config { get; }
+
+    [JsonIgnore]
+    public string? ProfileName { get; init; }
+
+    [JsonIgnore]
+    public IReadOnlyList<string> ArmedDlls { get; init; } = [];
 
     public HashSet<ProcessInstanceKey> HandledInstances { get; } = [];
 
@@ -218,6 +225,7 @@ public static class WatchPolicy
     {
         string name = Path.GetFileName(path);
         return modules.Any(module => string.Equals(module.Name, name, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(module.FullPath)
             && !ModuleInspectionPolicy.SameModulePath(module.FullPath, path));
     }
 
@@ -324,7 +332,7 @@ public static class WatchPolicy
                     continue;
                 }
 
-                if (session.Config.GothicLocksmithPath is not null && HasDifferentCopy(scan.Modules, dll.Path))
+                if (HasDifferentCopy(scan.Modules, dll.Path))
                 {
                     dll.DegradedSinceTicks = null;
                     if (!dll.ReportedConflictingCopy)
