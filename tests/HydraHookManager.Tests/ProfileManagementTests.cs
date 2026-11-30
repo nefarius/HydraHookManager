@@ -317,6 +317,40 @@ public class ProfileManagementTests
     }
 
     [Fact]
+    public async Task Profile_inject_reports_a_stopped_engine_when_another_dll_is_already_loaded()
+    {
+        AddGame(12);
+        _scanner.Result = new ModuleScanResult(
+            ProcessAccessState.Accessible,
+            [
+                new LoadedModuleInfo("HydraHook-FPS.dll", Dll, 0x1000, 4096),
+                new LoadedModuleInfo("HydraHook-ImGui.dll", @"C:\Tools\HydraHook-ImGui.dll", 0x2000, 4096)
+            ],
+            "D3D12",
+            new Dictionary<nuint, EngineStatusSnapshot>
+            {
+                [0x1000] = new(
+                    EngineLifecycleState.Stopped,
+                    EngineShutdownOrigin.PostQuitMessage,
+                    8,
+                    1,
+                    EngineStatusFlags.None,
+                    1)
+            });
+        MainWindowViewModel viewModel = CreateViewModel();
+        viewModel.CreateProfile("FPS");
+        viewModel.SetSelectedProfileTarget(Game);
+        viewModel.AddProfileDlls([Dll, @"C:\Tools\HydraHook-ImGui.dll"]);
+
+        await viewModel.InjectProfileIntoRunningTargetCommand.ExecuteAsync(null);
+
+        Assert.Empty(_injector.Calls);
+        Assert.Contains(_notifications.Messages, message =>
+            message.Message.Contains("HydraHook-ImGui.dll is already loaded", StringComparison.Ordinal)
+            && message.Message.Contains("HydraHook-FPS.dll is mapped but its engine has stopped", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_pathless_loaded_module_is_not_injected_again()
     {
         AddGame(12);

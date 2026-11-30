@@ -2055,7 +2055,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             injectPaths.Add(dll);
         }
 
-        if (stopped.Count > 0 && injectPaths.Count == 0 && rehooked.Count == 0)
+        if (stopped.Count > 0 && injectPaths.Count == 0 && rehooked.Count == 0 && already.Count == 0)
         {
             string name = Path.GetFileName(stopped[0]);
             string message = $"{name} is mapped but its engine has stopped. Eject it before reloading.";
@@ -2123,14 +2123,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             messageText += Environment.NewLine + Environment.NewLine + stoppedNote;
         }
 
+        if (session is not null && managed.Count > 0)
+        {
+            session.HandledInstances.Add(process.InstanceKey);
+            WatchPolicy.RememberManagedInjection(session, process, managed);
+        }
+
         if (ok)
         {
-            if (session is not null)
-            {
-                session.HandledInstances.Add(process.InstanceKey);
-                WatchPolicy.RememberManagedInjection(session, process, managed);
-            }
-
             StartModuleScan(forceAll: false, forceKey: process.InstanceKey);
             string status = automatic
                 ? $"Injected into {process.Name} ({process.Id}). Still watching."

@@ -1452,6 +1452,39 @@ public class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task Watch_auto_inject_keeps_already_loaded_dlls_when_injection_fails()
+    {
+        _injector.Result = new InjectResult(false, "failed", "");
+        MainWindowViewModel viewModel = await CreateLoadedViewModelAsync();
+        viewModel.AddDlls([@"C:\a.dll", @"C:\b.dll"]);
+        _modules.Result = new ModuleScanResult(
+            ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("a.dll", @"C:\a.dll", 0x1000, 4096)],
+            "D3D12");
+        viewModel.ArmWatch(new WatchConfig { Target = @"C:\Games\launchme.exe", Trigger = WatchTrigger.OnLaunch });
+        _processes.Processes.Add(TestData.Process(40, "launchme.exe", window: "Play", created: 9000, exePath: @"C:\Games\launchme.exe"));
+        _processes.LiveCreationTimes[40] = 9000;
+        await viewModel.RefreshAsync();
+        for (int attempt = 0; viewModel.IsOperationRunning && attempt < 50; attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Equal([@"C:\b.dll"], Assert.Single(_injector.Calls).Dlls);
+        _injector.Result = new InjectResult(true, "injected", "");
+        _modules.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D12");
+        DateTime deadline = DateTime.UtcNow.AddSeconds(4);
+        while (DateTime.UtcNow < deadline
+               && !_injector.Calls.Any(call => call.Dlls.SequenceEqual([@"C:\a.dll"])))
+        {
+            await viewModel.RefreshAsync();
+            await Task.Delay(100);
+        }
+
+        Assert.Contains(_injector.Calls, call => call.Dlls.SequenceEqual([@"C:\a.dll"]));
+    }
+
+    [Fact]
     public async Task Watch_auto_inject_sends_only_the_dll_that_matches_the_new_process()
     {
         _dlls.Results[@"C:\x86.dll"] = new DllInspectionResult(DllFileStatus.Ok, DllArchitecture.X86);
