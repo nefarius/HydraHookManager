@@ -76,8 +76,10 @@ public partial class App : Application
 
         services.AddNavigationViewPageProvider();
         services.AddSingleton<MainWindowViewModel>();
+        services.AddSingleton<AboutViewModel>();
         services.AddSingleton<ProcessesPage>();
         services.AddSingleton<ProfilesPage>();
+        services.AddSingleton<AboutPage>();
         services.AddSingleton<MainWindow>();
 
         services.AddHttpClient(GitHubUpdateCheckService.ClientName, client =>

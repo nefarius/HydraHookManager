@@ -162,6 +162,44 @@ public class NavigationLayoutTests
         });
     }
 
+    [Fact]
+    public void About_page_fills_the_viewport_without_outer_dynamic_scroll_viewer_and_binds_links()
+    {
+        RunOnSta(() =>
+        {
+            const double viewportWidth = 1000;
+            const double viewportHeight = 540;
+
+            using HwndSource host = CreateHiddenHost((int)viewportWidth, (int)viewportHeight);
+            NavigationViewContentPresenter presenter = new();
+            host.RootVisual = presenter;
+
+            AboutViewModel viewModel = new("1.5.0+abc1234");
+            AboutPage page = new(viewModel);
+
+            Assert.False(ScrollViewer.GetCanContentScroll(page));
+
+            NavigateAndPump(presenter, page);
+            Layout(presenter, viewportWidth, viewportHeight);
+
+            Assert.False(presenter.IsDynamicScrollViewerEnabled);
+            Assert.False(HasVisualDescendant<DynamicScrollViewer>(presenter));
+            Assert.Equal(viewportHeight, page.ActualHeight, precision: 1);
+
+            Card card = Assert.Single(FindLogicalChildren<Card>(page));
+            Assert.Equal(VerticalAlignment.Stretch, card.VerticalAlignment);
+            Assert.Equal(VerticalAlignment.Stretch, card.VerticalContentAlignment);
+            Assert.Equal(viewportHeight, card.ActualHeight, precision: 1);
+
+            List<HyperlinkButton> links = [.. FindLogicalChildren<HyperlinkButton>(page)];
+            Assert.Contains(links, link => link.NavigateUri == AboutInfo.ManagerRepositoryUrl);
+            Assert.Contains(links, link => link.NavigateUri == AboutInfo.HydraHookRepositoryUrl);
+            Assert.Contains(links, link => link.NavigateUri == AboutInfo.LicenseUrl);
+            Assert.Contains(links, link => link.NavigateUri == AboutInfo.IssuesUrl);
+            Assert.Contains(links, link => link.NavigateUri == AboutInfo.DonateUrl);
+        });
+    }
+
     private static HwndSource CreateHiddenHost(int width, int height)
     {
         return new HwndSource(new HwndSourceParameters("NavigationLayoutTests")
