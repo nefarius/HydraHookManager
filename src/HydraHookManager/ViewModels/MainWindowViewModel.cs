@@ -494,7 +494,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     public void DisarmWatch()
     {
-        if (_watchSession?.ProfileName is string name && FindProfile(name) is InjectionProfile profile)
+        string? name = _watchSession?.ProfileName ?? _pendingArm?.ProfileName;
+        if (name is not null && FindProfile(name) is InjectionProfile profile)
         {
             ClearRememberedAutoLoad(profile);
         }

@@ -81,6 +81,38 @@ public class ProfileManagementTests
         Assert.False(restarted.IsWatchArmed);
     }
 
+    [Fact]
+    public async Task Disarming_a_pending_remembered_watch_clears_auto_load()
+    {
+        TaskCompletionSource hold = new();
+        _processes.Hold = hold.Task;
+        _settings.Current.Profiles =
+        [
+            new InjectionProfile
+            {
+                Name = "FPS",
+                Dlls = [new DllEntrySetting { Path = Dll, IsChecked = true }],
+                Watch = new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForWindow },
+                RememberAutoLoad = true
+            }
+        ];
+        _settings.Current.ActiveProfileName = "FPS";
+        MainWindowViewModel viewModel = CreateViewModel();
+
+        Task restoring = viewModel.RestoreRememberedWatchAsync();
+        await WaitUntilAsync(() => _processes.GetCalls > 0);
+        viewModel.DisarmWatch();
+        hold.SetResult();
+        await restoring;
+
+        Assert.False(viewModel.IsWatchArmed);
+        Assert.False(viewModel.SelectedProfileRememberAutoLoad);
+        _processes.Hold = null;
+        MainWindowViewModel restarted = CreateViewModel();
+        await restarted.RestoreRememberedWatchAsync();
+        Assert.False(restarted.IsWatchArmed);
+    }
+
     [Theory]
     [InlineData(Dll)]
     [InlineData(@"D:\Other\HydraHook-FPS.dll")]
