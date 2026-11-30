@@ -7,6 +7,7 @@
       xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
       d:DataContext="{d:DesignInstance Type=vm:MainWindowViewModel}"
+      ScrollViewer.CanContentScroll="False"
       mc:Ignorable="d">
     <Page.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
@@ -18,7 +19,11 @@
             <ColumnDefinition Width="*" MinWidth="360" />
         </Grid.ColumnDefinitions>
 
-        <ui:Card Grid.Column="0" Margin="0,0,8,0" Padding="12">
+        <ui:Card Grid.Column="0"
+                 Margin="0,0,8,0"
+                 Padding="12"
+                 VerticalAlignment="Stretch"
+                 VerticalContentAlignment="Stretch">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -29,7 +34,9 @@
                 <ListBox Grid.Row="1"
                          ItemsSource="{Binding ProfileItems}"
                          SelectedItem="{Binding SelectedProfileItem, Mode=TwoWay}"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.ScrollUnit="Pixel">
                     <ListBox.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:ProfileListItem}">
                             <StackPanel Margin="0,2">
@@ -73,7 +80,10 @@
                        Opacity="0.7"
                        Text="Create or import a profile to get started."
                        Visibility="{Binding HasSelectedProfile, Converter={StaticResource InverseBooleanToVisibility}}" />
-            <ui:Card Padding="12" Visibility="{Binding HasSelectedProfile, Converter={StaticResource BooleanToVisibility}}">
+            <ui:Card Padding="12"
+                     VerticalAlignment="Stretch"
+                     VerticalContentAlignment="Stretch"
+                     Visibility="{Binding HasSelectedProfile, Converter={StaticResource BooleanToVisibility}}">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -143,6 +153,8 @@
                                  ItemTemplate="{StaticResource DllRowTemplate}"
                                  ItemContainerStyle="{StaticResource DllListBoxItemStyle}"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.CanContentScroll="True"
+                                 VirtualizingPanel.ScrollUnit="Pixel"
                                  DragOver="DllListBox_DragOver"
                                  Drop="DllListBox_Drop" />
                         <StackPanel Grid.Row="2" Orientation="Horizontal">
