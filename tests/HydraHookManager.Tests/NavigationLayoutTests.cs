@@ -200,21 +200,21 @@ public class NavigationLayoutTests
             Assert.Equal(3, layoutGrid.RowDefinitions.Count);
             Grid statusBar = Assert.Single(layoutGrid.Children.OfType<Grid>(), g => Grid.GetRow(g) == 2);
 
-            FrameworkElement content = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
-            window.Content = null;
-            content.DataContext = viewModel;
+            Grid outerGrid = Assert.IsType<Grid>(window.Content);
+            outerGrid.Children.Remove(layoutGrid);
+            layoutGrid.DataContext = viewModel;
 
             using HwndSource host = CreateHiddenHost((int)windowWidth, (int)windowHeight);
             try
             {
-                host.RootVisual = content;
-                Layout(content, windowWidth, windowHeight);
+                host.RootVisual = layoutGrid;
+                Layout(layoutGrid, windowWidth, windowHeight);
                 Assert.True(rootNavigation.Navigate(typeof(ProcessesPage)));
-                Layout(content, windowWidth, windowHeight);
+                Layout(layoutGrid, windowWidth, windowHeight);
 
-                double navTopBefore = rootNavigation.TranslatePoint(new Point(0, 0), content).Y;
+                double navTopBefore = rootNavigation.TranslatePoint(new Point(0, 0), layoutGrid).Y;
                 double navHeightBefore = rootNavigation.ActualHeight;
-                double statusTopBefore = statusBar.TranslatePoint(new Point(0, 0), content).Y;
+                double statusTopBefore = statusBar.TranslatePoint(new Point(0, 0), layoutGrid).Y;
                 double statusHeightBefore = statusBar.ActualHeight;
                 Assert.True(navHeightBefore > 0);
                 Assert.True(statusHeightBefore > 0);
@@ -225,15 +225,15 @@ public class NavigationLayoutTests
                     ControlAppearance.Success,
                     null,
                     TimeSpan.FromSeconds(5));
-                Layout(content, windowWidth, windowHeight);
+                Layout(layoutGrid, windowWidth, windowHeight);
 
                 Snackbar snackbar = Assert.IsType<Snackbar>(presenter.Content);
                 Assert.True(snackbar.IsShown);
                 Assert.True(snackbar.ActualHeight > 0);
 
-                double navTopAfter = rootNavigation.TranslatePoint(new Point(0, 0), content).Y;
+                double navTopAfter = rootNavigation.TranslatePoint(new Point(0, 0), layoutGrid).Y;
                 double navHeightAfter = rootNavigation.ActualHeight;
-                double statusTopAfter = statusBar.TranslatePoint(new Point(0, 0), content).Y;
+                double statusTopAfter = statusBar.TranslatePoint(new Point(0, 0), layoutGrid).Y;
                 double statusHeightAfter = statusBar.ActualHeight;
 
                 Assert.Equal(navTopBefore, navTopAfter, precision: 1);
