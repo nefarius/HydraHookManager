@@ -162,7 +162,11 @@ public partial class ProfilesPage : Page
 
             _notifications.Show("Demo tools", "Downloading the official HydraHook samples…", NotificationSeverity.Info);
             var install = await _demoTools.DownloadAsync(expected, timeout.Token);
-            _viewModel.RegisterDemoTools(install.Directory, install.Digest, automatic);
+            if (!_viewModel.RegisterDemoTools(install.Directory, install.Digest, automatic))
+            {
+                // DownloadAsync creates a unique staging directory for this attempt.
+                Directory.Delete(install.Directory, recursive: true);
+            }
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException
             or OperationCanceledException or InvalidDataException or JsonException)

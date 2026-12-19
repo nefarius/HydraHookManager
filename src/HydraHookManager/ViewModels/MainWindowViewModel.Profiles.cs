@@ -111,6 +111,14 @@ public sealed partial class MainWindowViewModel
 
     internal async Task RefreshDemosAndRestoreWatchAsync(Func<Task> refresh)
     {
+        var remembered = Settings.Profiles.FirstOrDefault(p => p.RememberAutoLoad);
+        if (remembered is not null && !FollowedDemos(remembered).Any())
+        {
+            await RestoreRememberedWatchAsync();
+            await refresh();
+            return;
+        }
+
         int initialVersion = _armVersion;
         await refresh();
         if (initialVersion == _armVersion && _pendingArm is null && _watchSession is null)
@@ -119,27 +127,85 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    internal void RegisterDemoTools(string directory, string? digest = null, bool automatic = false)
+    // Edits append profiles or replace entire DLL lists. Keep the original objects
+    // for the bound editor and defer all UI and watch changes until commit.
+    private bool SaveProfileChanges(Action edit)
     {
-        if (automatic)
+        var previous = (Settings.DemoToolsPath, Settings.DismissedDemoToolsPrompt, Settings.DemoToolsDigest,
+            Settings.CachedDemoDirectory, Settings.CachedDemoFiles, Settings.ActiveProfileName);
+        var original = Settings.Profiles.Select(p => (Profile: p, p.Dlls)).ToArray();
+        if (_settingsService.Save(edit))
         {
-            if (!HasFollowedDemos)
+            return true;
+        }
+
+        (Settings.DemoToolsPath, Settings.DismissedDemoToolsPrompt, Settings.DemoToolsDigest,
+            Settings.CachedDemoDirectory, Settings.CachedDemoFiles, Settings.ActiveProfileName) = previous;
+        Settings.Profiles.RemoveRange(original.Length, Settings.Profiles.Count - original.Length);
+        foreach (var (profile, dlls) in original)
+        {
+            profile.Dlls = dlls;
+        }
+
+        _notifications.Show("Settings", "Settings changed or could not be saved. Reopen Manager to retry.",
+            NotificationSeverity.Warning);
+        return false;
+    }
+
+    internal bool RegisterDemoTools(string directory, string? digest = null, bool automatic = false)
+    {
+        if (automatic && !Settings.Profiles.Any(p => !IsProfileArmed(p.Name) && FollowedDemos(p).Any()))
+        {
+            return false;
+        }
+
+        List<InjectionProfile> changed = [];
+        List<string> skipped = [];
+        if (!SaveProfileChanges(() =>
             {
-                return;
+                if (!automatic)
+                {
+                    RegisterManualDownload(directory, changed);
+                }
+
+                ApplyFollowedDemos(directory, digest, automatic, changed, skipped);
+            }))
+        {
+            return false;
+        }
+
+        foreach (string name in skipped)
+        {
+            _notifications.Show("Demo tools", $"Kept the previous paths for {name}. Check for missing or duplicate tools.",
+                NotificationSeverity.Warning);
+        }
+
+        foreach (var profile in changed)
+        {
+            if (IsProfileArmed(profile.Name))
+            {
+                StopWatch();
+                _notifications.Show("Demo tools", $"Stopped the watch for {profile.Name}. Re-arm it to use the update.",
+                    NotificationSeverity.Warning);
             }
 
-            if (!_settingsService.Save(() => ApplyFollowedDemos(directory, digest, automatic: true)))
+            if (!ProfileItems.Any(item => item.Profile == profile))
             {
-                _notifications.Show("Demo tools", "Settings changed or could not be saved. Reopen Manager to refresh.",
-                    NotificationSeverity.Warning);
-                return;
+                AddProfileItem(profile);
+                if (SelectedProfileItem is null)
+                {
+                    SelectProfileByName(profile.Name);
+                }
             }
-        }
-        else
-        {
-            RegisterManualDownload(directory);
-            ApplyFollowedDemos(directory, digest, automatic: false);
-            SaveSettings();
+            else
+            {
+                if (SelectedProfileItem?.Profile == profile)
+                {
+                    LoadProfileEditor(profile);
+                }
+
+                RefreshProfileItem(profile);
+            }
         }
 
         bool hasLocksmith = File.Exists(Path.Combine(directory, DemoToolsService.Tools["locksmith"]));
@@ -147,9 +213,10 @@ public sealed partial class MainWindowViewModel
             ? "Installed the demo tools, including Locksmith."
             : "Installed the demo tools. This HydraHook release does not include Locksmith yet.",
             NotificationSeverity.Success);
+        return true;
     }
 
-    private void RegisterManualDownload(string directory)
+    private void RegisterManualDownload(string directory, List<InjectionProfile> changed)
     {
         string? previousDirectory = Settings.DemoToolsPath;
         Settings.DemoToolsPath = directory;
@@ -161,11 +228,7 @@ public sealed partial class MainWindowViewModel
         {
             existing = new InjectionProfile { Name = profileName, Dlls = InstalledDemoEntries(directory) };
             Settings.Profiles.Add(existing);
-            AddProfileItem(existing);
-            if (SelectedProfileItem is null)
-            {
-                SelectProfileByName(profileName);
-            }
+            changed.Add(existing);
         }
         else if (!existing.FollowSignedDemos && !existing.RememberAutoLoad && previousDirectory is not null && existing.Dlls.All(entry =>
                      ModuleInspectionPolicy.SameModulePath(entry.Path, Path.Combine(previousDirectory, Path.GetFileName(entry.Path)))))
@@ -178,24 +241,12 @@ public sealed partial class MainWindowViewModel
                 entry.IsChecked = checkedTools.Contains(Path.GetFileName(entry.Path));
             }
 
-            existing.RememberAutoLoad = false;
-            if (IsProfileArmed(profileName))
-            {
-                StopWatch();
-            }
-
-            if (string.Equals(SelectedProfileItem?.Name, profileName, StringComparison.OrdinalIgnoreCase))
-            {
-                LoadProfileEditor(existing);
-            }
-            else
-            {
-                RefreshProfileItem(existing);
-            }
+            changed.Add(existing);
         }
     }
 
-    private void ApplyFollowedDemos(string directory, string? digest, bool automatic)
+    private void ApplyFollowedDemos(string directory, string? digest, bool automatic,
+        List<InjectionProfile> changed, List<string> skipped)
     {
         Settings.DemoToolsDigest = digest;
         Settings.CachedDemoDirectory = directory;
@@ -214,29 +265,14 @@ public sealed partial class MainWindowViewModel
             // Never merge duplicate rows or partially update a profile across releases.
             if (paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != entries.Count || !paths.All(File.Exists))
             {
-                _notifications.Show("Demo tools", $"Kept the previous paths for {profile.Name}. Check for missing or duplicate tools.",
-                    NotificationSeverity.Warning);
+                skipped.Add(profile.Name);
                 continue;
             }
 
-            if (IsProfileArmed(profile.Name))
-            {
-                StopWatch();
-                _notifications.Show("Demo tools", $"Stopped the watch for {profile.Name}. Re-arm it to use the update.",
-                    NotificationSeverity.Warning);
-            }
-
-            for (int i = 0; i < entries.Count; i++)
-            {
-                entries[i].Path = paths[i];
-            }
-
-            if (SelectedProfileItem?.Profile == profile)
-            {
-                LoadProfileEditor(profile);
-            }
-
-            RefreshProfileItem(profile);
+            profile.Dlls = profile.Dlls.Select(entry => entries.Contains(entry)
+                ? new DllEntrySetting { Path = Path.Combine(directory, Path.GetFileName(entry.Path)), IsChecked = entry.IsChecked }
+                : entry).ToList();
+            changed.Add(profile);
         }
     }
 
@@ -270,7 +306,6 @@ public sealed partial class MainWindowViewModel
             entries.Add(new DllEntrySetting { Path = path });
         }
 
-        StopWatch();
         InjectionProfile profile = new()
         {
             Name = name,
@@ -284,10 +319,18 @@ public sealed partial class MainWindowViewModel
                 }
                 : null
         };
-        Settings.Profiles.Add(profile);
+        if (!SaveProfileChanges(() =>
+            {
+                Settings.Profiles.Add(profile);
+                Settings.ActiveProfileName = name;
+            }))
+        {
+            return;
+        }
+
+        StopWatch();
         AddProfileItem(profile);
         SelectProfileByName(name);
-        SaveSettings();
         _notifications.Show("Import profile", $"Imported “{name}”.", NotificationSeverity.Success);
         NavigateToProfilesRequested?.Invoke(this, EventArgs.Empty);
     }
