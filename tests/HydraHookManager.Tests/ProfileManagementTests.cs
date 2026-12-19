@@ -236,6 +236,67 @@ public class ProfileManagementTests
     }
 
     [Fact]
+    public async Task Unload_while_final_scan_is_pending_invalidates_elapsed_delay()
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D, DelayMs = 100 });
+        vm.SetMinimized(true);
+        AddGame(12, window: null);
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        await vm.RefreshIfIdleAsync();
+        await Task.Delay(150);
+
+        var batch = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var final = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.ScheduledScans.Enqueue(batch.Task);
+        _scanner.ScheduledScans.Enqueue(final.Task);
+        Task poll = vm.RefreshIfIdleAsync();
+        Assert.True(vm.IsOperationRunning);
+        batch.SetResult(new ModuleScanResult(ProcessAccessState.Accessible, [], null));
+        await poll;
+        final.SetResult(_scanner.Result);
+        await WaitUntilAsync(() => !vm.IsOperationRunning);
+        Assert.Empty(_injector.Calls);
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_injector.Calls);
+        await Task.Delay(150);
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+    }
+
+    [Fact]
+    public async Task Refusing_one_launch_does_not_cancel_another_instances_monitor()
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D });
+        vm.SetMinimized(true);
+        AddGame(12, window: null);
+        var ready = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        var missing = new ModuleScanResult(ProcessAccessState.Accessible, [], null);
+        _scanner.Result = ready;
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+
+        AddGame(13, window: null);
+        _processes.Processes.Reverse();
+        var monitor = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.ScheduledScans.Enqueue(Task.FromResult(ready)); // 13 is ready
+        _scanner.ScheduledScans.Enqueue(monitor.Task); // 12 is already managed
+        _scanner.ScheduledScans.Enqueue(Task.FromResult(missing)); // 13 fails its final check
+        Task poll = vm.RefreshIfIdleAsync();
+        Assert.Empty(_scanner.ScheduledScans);
+        monitor.SetResult(ready);
+        await poll;
+        _scanner.Calls.Clear();
+        _scanner.Result = missing;
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(13, Assert.Single(_scanner.Calls).ProcessId); // 12's completed scan is throttled
+        Assert.Single(_injector.Calls);
+    }
+
+    [Fact]
     public async Task Pending_minimized_inventory_cannot_create_a_ledger_entry_on_restore()
     {
         var vm = CreateViewModel();

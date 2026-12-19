@@ -464,7 +464,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var scan = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime, token);
             token.ThrowIfCancellationRequested();
             var current = _watchCandidates.FirstOrDefault(row => row.InstanceKey == key);
-            if (current is null)
+            // A final check can reject this launch while its older scan is outstanding.
+            if (current is null || _batchGraphics.ContainsKey(key))
             {
                 continue;
             }
@@ -2200,21 +2201,35 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        var key = process.InstanceKey;
+        long? reservedSince = session is not null && session.ReadySinceTicks.TryGetValue(key, out long since)
+            ? since : null;
         ModuleScanResult scan = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime);
         if (automatic && session is not null && !ReferenceEquals(_watchSession, session))
         {
             return;
         }
 
-        // A prior positive scan can preserve the delay, but only this last
-        // inspection can confirm the runtime is still present before dispatch.
+        // A concurrent scan can invalidate the original delay even if Direct3D
+        // has returned by the time this final check completes.
         if (automatic && session?.Config.Trigger == WatchTrigger.WaitForDirect3D &&
-            (scan.AccessState != ProcessAccessState.Accessible || !WatchPolicy.HasDirect3DRuntime(scan.GraphicsApi)))
+            (reservedSince is null || !session.ReadySinceTicks.TryGetValue(key, out long currentSince) ||
+             currentSince != reservedSince || scan.AccessState != ProcessAccessState.Accessible ||
+             !WatchPolicy.HasDirect3DRuntime(scan.GraphicsApi)))
         {
-            session.HandledInstances.Remove(process.InstanceKey);
-            session.ReadySinceTicks.Remove(process.InstanceKey);
+            session.HandledInstances.Remove(key);
+            session.ReadySinceTicks.Remove(key);
             process.GraphicsApi = null;
-            InvalidateModuleObservation(process.InstanceKey);
+            _scans.Remove(key);
+            _lastScanTicks.Remove(key);
+            // Leave unrelated recovery scans running. Supersede only this row.
+            if (_watchScan is not null)
+            {
+                _batchGraphics[key] = null;
+                if (_watchCandidates.FirstOrDefault(row => row.InstanceKey == key) is { } current)
+                    current.GraphicsApi = null;
+            }
+
             return;
         }
 

@@ -130,10 +130,13 @@ internal sealed class FakeModuleScanner : IModuleScannerService
 
     public int? HoldProcessId { get; set; }
     public bool HoldNextOnly { get; set; }
+    public Queue<Task<ModuleScanResult>> ScheduledScans { get; } = new();
 
     public Task<ModuleScanResult> ScanProcessAsync(int processId, long? expectedCreationTime, CancellationToken cancellationToken = default)
     {
         Calls.Add((processId, expectedCreationTime));
+        if (ScheduledScans.TryDequeue(out var scheduled))
+            return scheduled.WaitAsync(cancellationToken);
         if (Hold is not null && (HoldProcessId is null || HoldProcessId == processId))
         {
             var pending = ScanAfterHoldAsync(processId, cancellationToken);
