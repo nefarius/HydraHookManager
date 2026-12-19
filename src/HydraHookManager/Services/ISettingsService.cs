@@ -12,8 +12,8 @@ public interface ISettingsService
     /// <summary>Queues a matching saved watch while holding the settings lease.</summary>
     bool TryQueueRemembered(InjectionProfile expected, Action queue);
 
-    /// <summary>Revokes the named watch without overwriting concurrent unrelated edits.</summary>
-    bool RevokeRemembered(string name);
+    /// <summary>Withdraws only a previously saved grant for the same target and DLLs.</summary>
+    bool RevokeConsent(string name, bool followDemos = false);
 
     /// <summary>
     ///     Writes <see cref="Current" /> atomically. Failures are logged and never thrown.

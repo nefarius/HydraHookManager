@@ -340,11 +340,44 @@ public sealed class JsonSettingsServiceTests : IDisposable
         other.Current.SortKey = "Pid";
         Assert.True(other.Save());
         Assert.False(service.Save());
-        Assert.True(service.RevokeRemembered("G1"));
+        Assert.True(service.RevokeConsent("G1"));
         Assert.False(service.Save());
         var saved = new JsonSettingsService(SettingsPath).Current;
         Assert.Equal("Pid", saved.SortKey);
         Assert.False(saved.Profiles.Single().RememberAutoLoad);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Stale_revoke_rejects_replaced_target_or_dll_under_same_name(bool replaceTarget)
+    {
+        var service = SaveRemembered();
+        var other = new JsonSettingsService(SettingsPath);
+        var replacement = other.Current.Profiles.Single();
+        if (replaceTarget)
+            replacement.Watch!.Target = "other.exe";
+        else
+            replacement.Dlls.Single().Path = @"C:\Tools\other.dll";
+        Assert.True(other.Save());
+        Assert.False(service.RevokeConsent("G1"));
+        Assert.True(new JsonSettingsService(SettingsPath).Current.Profiles.Single().RememberAutoLoad);
+    }
+
+    [Fact]
+    public void Revoking_updates_preserves_remembered_watch_and_concurrent_preferences()
+    {
+        var service = SaveRemembered();
+        service.Current.Profiles.Single().FollowSignedDemos = true;
+        Assert.True(service.Save());
+        var other = new JsonSettingsService(SettingsPath);
+        other.Current.SortKey = "Pid";
+        Assert.True(other.Save());
+        Assert.True(service.RevokeConsent("G1", followDemos: true));
+        var saved = new JsonSettingsService(SettingsPath).Current;
+        Assert.Equal("Pid", saved.SortKey);
+        Assert.True(saved.Profiles.Single().RememberAutoLoad);
+        Assert.False(saved.Profiles.Single().FollowSignedDemos);
     }
 
     [Theory]

@@ -656,6 +656,60 @@ public class ProfileManagementTests
     }
 
     [Fact]
+    public async Task Deferred_watch_handles_launch_during_download_but_skips_existing_instance()
+    {
+        var vm = CreateViewModel();
+        vm.CreateProfile("G1");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileFollowSignedDemos = true;
+        vm.SelectedProfileRememberAutoLoad = true;
+        AddGame(10);
+        await vm.RefreshDemosAndRestoreWatchAsync(() =>
+        {
+            AddGame(11);
+            return Task.CompletedTask;
+        });
+        Assert.Equal(11, Assert.Single(_injector.Calls).ProcessId);
+    }
+
+    [Fact]
+    public async Task Failed_rename_keeps_saved_watch_identity_even_after_unchecking_remember()
+    {
+        var vm = CreateViewModel();
+        vm.CreateProfile("G1");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileRememberAutoLoad = true;
+        await vm.RestoreRememberedWatchAsync();
+        _settings.SaveSucceeds = false;
+        vm.RenameSelectedProfile("G2");
+        Assert.Equal("G1", vm.ActiveProfileName);
+        Assert.True(vm.IsSelectedProfileWatched);
+        vm.SelectedProfileRememberAutoLoad = false;
+        Assert.Equal(("G1", false), Assert.Single(_settings.Revocations));
+        vm.DisarmWatch();
+        Assert.Equal(2, _settings.Revocations.Count);
+        Assert.Equal(("G1", false), _settings.Revocations.Last());
+    }
+
+    [Fact]
+    public void Stale_follow_and_target_edits_request_separate_revocations()
+    {
+        var vm = CreateViewModel();
+        vm.CreateProfile("G1");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileFollowSignedDemos = true;
+        vm.SelectedProfileRememberAutoLoad = true;
+        _settings.SaveSucceeds = false;
+        vm.SelectedProfileFollowSignedDemos = false;
+        vm.SetSelectedProfileTarget("other.exe");
+        Assert.Contains(("G1", true), _settings.Revocations);
+        Assert.Contains(("G1", false), _settings.Revocations);
+    }
+
+    [Fact]
     public async Task Interactive_watch_wins_during_startup_refresh()
     {
         MainWindowViewModel vm = CreateViewModel();

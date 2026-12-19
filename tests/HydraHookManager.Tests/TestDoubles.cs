@@ -208,7 +208,13 @@ internal sealed class FakeSettingsService : ISettingsService
         return SnapshotCurrent;
     }
 
-    public bool RevokeRemembered(string name) => SaveSucceeds;
+    public List<(string Name, bool Follow)> Revocations { get; } = [];
+
+    public bool RevokeConsent(string name, bool followDemos = false)
+    {
+        Revocations.Add((name, followDemos));
+        return true;
+    }
 
     public bool Save(Action? beforeWrite = null)
     {

@@ -287,7 +287,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void SaveSettings() => SaveSettings(null);
 
-    private void SaveSettings(string? revokeOnConflict)
+    private bool SaveSettings(string? revokeOnConflict, bool followDemos = false)
     {
         AppSettings settings = _settingsService.Current;
         settings.Dlls = DllItems.Select(item => new DllEntrySetting { Path = item.Path, IsChecked = item.IsChecked }).ToList();
@@ -302,18 +302,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
         settings.ActiveProfileName = string.IsNullOrWhiteSpace(ActiveProfileName) ? null : ActiveProfileName;
         if (!_settingsService.Save())
         {
-            if (revokeOnConflict is not null && _settingsService.RevokeRemembered(revokeOnConflict))
+            if (revokeOnConflict is not null && _settingsService.RevokeConsent(revokeOnConflict, followDemos))
             {
-                _notifications.Show("Settings", "Auto-load is off for this profile. Reopen Manager to see other saved changes.",
+                _notifications.Show("Settings", "Permission withdrawn. Other changes could not be saved. Reopen Manager to refresh.",
                     NotificationSeverity.Warning);
-                return;
+                return true;
             }
 
             _notifications.Show(
                 "Settings",
                 "Could not save settings. Remember auto-load and other changes may return after restart.",
                 NotificationSeverity.Warning);
+            return false;
         }
+
+        return true;
     }
 
     [RelayCommand]
@@ -510,15 +513,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void DisarmWatch()
     {
         string? name = _watchSession?.ProfileName ?? _pendingArm?.ProfileName;
-        string? revoke = null;
         if (name is not null && FindProfile(name) is { RememberAutoLoad: true } profile)
         {
-            revoke = name;
             ClearRememberedAutoLoad(profile);
         }
 
         StopWatch();
-        SaveSettings(revoke);
+        SaveSettings(name);
     }
 
     private void StopWatch()
@@ -1682,7 +1683,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         };
     }
 
-    private void QueueArm(WatchConfig config, IReadOnlyList<string> dlls, string? profileName)
+    private void QueueArm(WatchConfig config, IReadOnlyList<string> dlls, string? profileName,
+        IReadOnlyList<ProcessInfo>? baseline = null)
     {
         StopWatch();
         WatchConfig source = NormalizeWatch(config);
@@ -1691,7 +1693,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ApplyWatchFields(source);
         }
 
-        _pendingArm = new PendingWatchArm(source, [.. dlls], profileName);
+        _pendingArm = new PendingWatchArm(source, [.. dlls], profileName, baseline);
         RefreshProfileWatchState();
     }
 
@@ -1720,11 +1722,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ProfileName = pending.ProfileName,
             ArmedDlls = pending.Dlls
         };
-        WatchPolicy.SeedExistingProcesses(_processes, _watchSession);
+        WatchPolicy.SeedExistingProcesses(pending.Baseline ?? _processes, _watchSession);
         IsWatchArmed = true;
         WatchStatusText = DescribeArmedWatch();
         RefreshProfileWatchState();
         SaveSettings();
+        if (pending.Baseline is not null)
+        {
+            ConsiderAutoInject();
+        }
+
         if (armed.Trigger == WatchTrigger.WaitForDirect3D)
         {
             StartModuleScan(forceAll: true, forceKey: null);
@@ -2208,4 +2215,5 @@ public sealed class WatchConfigRequestedEventArgs : EventArgs
     public string? SuggestedTarget { get; }
 }
 
-internal sealed record PendingWatchArm(WatchConfig Config, IReadOnlyList<string> Dlls, string? ProfileName);
+internal sealed record PendingWatchArm(WatchConfig Config, IReadOnlyList<string> Dlls, string? ProfileName,
+    IReadOnlyList<ProcessInfo>? Baseline);

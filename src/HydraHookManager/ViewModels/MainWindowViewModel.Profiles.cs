@@ -45,8 +45,9 @@ public sealed partial class MainWindowViewModel
             }
 
             profile.FollowSignedDemos = value;
+            if (!SaveSettings(value ? null : profile.Name, followDemos: true))
+                profile.FollowSignedDemos = !value;
             OnPropertyChanged();
-            SaveSettings();
         }
     }
 
@@ -123,12 +124,26 @@ public sealed partial class MainWindowViewModel
 
         int initialVersion = _armVersion;
         int preferenceVersion = _rememberPreferenceVersion;
+        IReadOnlyList<ProcessInfo>? baseline = null;
+        if (remembered is not null && FollowedDemos(remembered).Any())
+        {
+            try
+            {
+                baseline = await _processService.GetProcessesAsync();
+            }
+            catch (Exception ex)
+            {
+                // A failed baseline must never classify existing instances as new.
+                _notifications.Show("Watch", $"Will skip launches during refresh. {ex.Message}", NotificationSeverity.Warning);
+            }
+        }
+
         await refresh();
         if (remembered is not null && remembered.RememberAutoLoad && Settings.Profiles.Contains(remembered)
             && preferenceVersion == _rememberPreferenceVersion && initialVersion == _armVersion
             && _pendingArm is null && _watchSession is null)
         {
-            await RestoreRememberedWatchAsync();
+            await RestoreRememberedWatchAsync(baseline);
         }
     }
 
@@ -415,7 +430,16 @@ public sealed partial class MainWindowViewModel
         }
 
         string oldName = item.Name;
-        item.Profile.Name = trimmed;
+        if (!SaveProfileChanges(() =>
+            {
+                item.Profile.Name = trimmed;
+                Settings.ActiveProfileName = trimmed;
+            }))
+        {
+            item.Profile.Name = oldName;
+            return;
+        }
+
         item.Refresh();
         if (_watchSession is WatchSessionState session
             && string.Equals(session.ProfileName, oldName, StringComparison.OrdinalIgnoreCase))
@@ -449,7 +473,6 @@ public sealed partial class MainWindowViewModel
 
         OnPropertyChanged(nameof(ActiveProfileName));
         OnPropertyChanged(nameof(ProfileNames));
-        SaveSettings();
     }
 
     [RelayCommand(CanExecute = nameof(CanDeleteSelectedProfile))]
@@ -532,7 +555,7 @@ public sealed partial class MainWindowViewModel
 
         RefreshProfileItem(profile);
         SelectProfileByName(profile.Name);
-        SaveSettings();
+        SaveSettings(profile.Name);
     }
 
     public int AddProfileDlls(IEnumerable<string> paths)
@@ -580,7 +603,9 @@ public sealed partial class MainWindowViewModel
         SelectedProfileTarget = path?.Trim() ?? "";
     }
 
-    public Task RestoreRememberedWatchAsync()
+    public Task RestoreRememberedWatchAsync() => RestoreRememberedWatchAsync(null);
+
+    private Task RestoreRememberedWatchAsync(IReadOnlyList<ProcessInfo>? baseline)
     {
         InjectionProfile? profile = Settings.Profiles.FirstOrDefault(candidate => candidate.RememberAutoLoad);
         if (profile is null || !ProfilePolicy.CanRememberAutoLoad(profile))
@@ -589,13 +614,13 @@ public sealed partial class MainWindowViewModel
         }
 
         SelectProfileByName(profile.Name);
-        return ArmProfileAsync(restoring: true);
+        return ArmProfileAsync(restoring: true, baseline);
     }
 
     [RelayCommand(CanExecute = nameof(CanUseSelectedProfile))]
     private Task ArmSelectedProfileWatchAsync() => ArmProfileAsync(restoring: false);
 
-    private Task ArmProfileAsync(bool restoring)
+    private Task ArmProfileAsync(bool restoring, IReadOnlyList<ProcessInfo>? baseline = null)
     {
         InjectionProfile? profile = SelectedProfileItem?.Profile;
         WatchConfig? watch = profile?.Watch;
@@ -612,7 +637,7 @@ public sealed partial class MainWindowViewModel
             return Task.CompletedTask;
         }
 
-        void Queue() => QueueArm(watch, dlls, profile.Name);
+        void Queue() => QueueArm(watch, dlls, profile.Name, baseline);
         if (!restoring)
         {
             Queue();
@@ -849,6 +874,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        var previous = Settings.Profiles.FirstOrDefault(p => p.RememberAutoLoad);
         if (value)
         {
             PersistSelectedProfileWatch();
@@ -879,8 +905,19 @@ public sealed partial class MainWindowViewModel
             item.Refresh();
         }
 
+        if (!SaveSettings(value ? null : profile.Name))
+        {
+            profile.RememberAutoLoad = !value;
+            if (previous is not null)
+            {
+                previous.RememberAutoLoad = true;
+                RefreshProfileItem(previous);
+            }
+
+            SelectedProfileItem?.Refresh();
+        }
+
         OnPropertyChanged(nameof(SelectedProfileRememberAutoLoad));
-        SaveSettings();
     }
 
     private void OnProfileEdited()
@@ -894,7 +931,8 @@ public sealed partial class MainWindowViewModel
         PersistSelectedProfileDlls();
         InjectionProfile profile = SelectedProfileItem.Profile;
         bool watched = IsProfileArmed(profile.Name);
-        if (profile.RememberAutoLoad)
+        bool remembered = profile.RememberAutoLoad;
+        if (remembered)
         {
             profile.RememberAutoLoad = false;
             SelectedProfileItem.Refresh();
@@ -906,7 +944,7 @@ public sealed partial class MainWindowViewModel
             StopWatch();
         }
 
-        SaveSettings();
+        SaveSettings(remembered ? profile.Name : null);
         UpdateProfileDllSelectionSummary();
     }
 

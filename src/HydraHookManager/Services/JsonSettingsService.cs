@@ -85,25 +85,59 @@ public sealed class JsonSettingsService : ISettingsService
         }
     }
 
-    public bool RevokeRemembered(string name)
+    public bool RevokeConsent(string name, bool followDemos = false)
     {
+        if (_snapshot is null)
+        {
+            return false;
+        }
+
+        InjectionProfile? original;
+        try
+        {
+            original = ParseSettings(_snapshot).Profiles.FirstOrDefault(p =>
+                string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        if (original is null || !(followDemos ? original.FollowSignedDemos : original.RememberAutoLoad))
+        {
+            return false;
+        }
+
+
         // Use a fresh snapshot for this narrow edit. Keep the stale window's own
         // snapshot intact so a later ordinary save cannot undo unrelated edits.
         for (int attempt = 0; attempt < 3; attempt++)
         {
             var latest = new JsonSettingsService(_path, _logger);
-            var profile = latest.Current.Profiles.FirstOrDefault(p => p.RememberAutoLoad);
+            var profile = latest.Current.Profiles.FirstOrDefault(p =>
+                string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
             if (latest._snapshot is null)
             {
                 return false;
             }
 
-            if (profile is null || !string.Equals(profile.Name, name, StringComparison.OrdinalIgnoreCase))
+            if (profile is null || !(followDemos ? profile.FollowSignedDemos : profile.RememberAutoLoad))
             {
                 return true;
             }
 
-            profile.RememberAutoLoad = false;
+            // A name can be reused. Do not revoke a replacement profile's grant.
+            if (JsonSerializer.Serialize(original.Watch, Options) != JsonSerializer.Serialize(profile.Watch, Options)
+                || JsonSerializer.Serialize(original.Dlls, Options) != JsonSerializer.Serialize(profile.Dlls, Options))
+            {
+                return false;
+            }
+
+            if (followDemos)
+                profile.FollowSignedDemos = false;
+            else
+                profile.RememberAutoLoad = false;
+
             if (latest.Save())
             {
                 return true;
@@ -189,43 +223,48 @@ public sealed class JsonSettingsService : ISettingsService
 
             byte[] json = File.ReadAllBytes(_path);
             _snapshot = json;
-            ReadOnlyMemory<byte> content = StripUtf8Bom(json);
-            using JsonDocument document = JsonDocument.Parse(content);
-            AppSettings settings = JsonSerializer.Deserialize<AppSettings>(content.Span, Options) ?? new AppSettings();
-
-            // Valid JSON can still carry an explicit null collection.
-            settings.DllPaths ??= [];
-            settings.DllPaths = settings.DllPaths.Where(path => !string.IsNullOrWhiteSpace(path)).ToList();
-            if (settings.Dlls is null)
-            {
-                settings.Dlls = settings.DllPaths
-                    .Select(path => new DllEntrySetting { Path = path, IsChecked = true })
-                    .ToList();
-            }
-            else
-            {
-                settings.Dlls = CleanDllEntries(settings.Dlls);
-                settings.DllPaths = settings.Dlls.Select(entry => entry.Path).ToList();
-            }
-
-            NormalizeProfiles(settings);
-            InjectionProfile? migrated = ProfilePolicy.TryMigrateLegacyGothic(document.RootElement, settings.Profiles);
-            if (migrated is not null)
-            {
-                ProfilePolicy.NormalizeRememberAutoLoad(settings.Profiles);
-                if (string.IsNullOrWhiteSpace(settings.ActiveProfileName))
-                {
-                    settings.ActiveProfileName = migrated.Name;
-                }
-            }
-
-            return settings;
+            return ParseSettings(json);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             _logger?.LogWarning(ex, "Could not read settings from {Path}; using defaults", _path);
             return new AppSettings();
         }
+    }
+
+    private static AppSettings ParseSettings(byte[] json)
+    {
+        ReadOnlyMemory<byte> content = StripUtf8Bom(json);
+        using JsonDocument document = JsonDocument.Parse(content);
+        AppSettings settings = JsonSerializer.Deserialize<AppSettings>(content.Span, Options) ?? new AppSettings();
+
+        // Valid JSON can still carry an explicit null collection.
+        settings.DllPaths ??= [];
+        settings.DllPaths = settings.DllPaths.Where(path => !string.IsNullOrWhiteSpace(path)).ToList();
+        if (settings.Dlls is null)
+        {
+            settings.Dlls = settings.DllPaths
+                .Select(path => new DllEntrySetting { Path = path, IsChecked = true })
+                .ToList();
+        }
+        else
+        {
+            settings.Dlls = CleanDllEntries(settings.Dlls);
+            settings.DllPaths = settings.Dlls.Select(entry => entry.Path).ToList();
+        }
+
+        NormalizeProfiles(settings);
+        InjectionProfile? migrated = ProfilePolicy.TryMigrateLegacyGothic(document.RootElement, settings.Profiles);
+        if (migrated is not null)
+        {
+            ProfilePolicy.NormalizeRememberAutoLoad(settings.Profiles);
+            if (string.IsNullOrWhiteSpace(settings.ActiveProfileName))
+            {
+                settings.ActiveProfileName = migrated.Name;
+            }
+        }
+
+        return settings;
     }
 
     private static ReadOnlyMemory<byte> StripUtf8Bom(byte[] json) =>
