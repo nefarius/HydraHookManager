@@ -130,6 +130,9 @@
                                 <ui:TextBox Text="{Binding SelectedProfileDelayMs, UpdateSourceTrigger=PropertyChanged}" />
                             </StackPanel>
                         </Grid>
+                        <CheckBox Content="Follow signed demos by filename on startup"
+                                  ToolTip="Replace paths matching official demo filenames, including custom builds. Other DLLs stay unchanged."
+                                  IsChecked="{Binding SelectedProfileFollowSignedDemos, Mode=TwoWay}" />
                         <CheckBox Content="Remember auto-load on startup"
                                   IsChecked="{Binding SelectedProfileRememberAutoLoad, Mode=TwoWay}" />
                     </StackPanel>

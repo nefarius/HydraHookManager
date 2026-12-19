@@ -15,6 +15,26 @@ public class GitHubUpdateCheckServiceTests
     }
 
     [Fact]
+    public async Task Demo_updates_use_the_official_x64_release_digest()
+    {
+        string digest = new('a', 64);
+        StubHandler handler = new(HttpStatusCode.OK, $$"""
+            {"assets":[{"name":"HydraHook-x86.zip","digest":"ignore"},{"name":"HydraHook-x64.zip","digest":"sha256:{{digest}}"}]}
+            """);
+        DemoToolsService service = new(new StubHttpClientFactory(handler), new FakeDllInspector());
+        Assert.Equal(digest.ToUpperInvariant(), await service.LatestDigestAsync(CancellationToken.None));
+        Assert.Equal("https://api.github.com/repos/nefarius/HydraHook/releases/latest", handler.LastRequestUri?.ToString());
+    }
+
+    [Fact]
+    public async Task Demo_updates_reject_missing_hashes()
+    {
+        StubHandler handler = new(HttpStatusCode.OK, """{"assets":[{"name":"HydraHook-x64.zip"}]}""");
+        DemoToolsService service = new(new StubHttpClientFactory(handler), new FakeDllInspector());
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.LatestDigestAsync(CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Newer_release_is_reported_and_the_check_date_is_recorded()
     {
         StubHandler handler = new(HttpStatusCode.OK, """{"tag_name":"v999.0.0","html_url":"https://github.com/nefarius/HydraHookManager/releases/tag/v999.0.0"}""");

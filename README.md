@@ -63,12 +63,22 @@ Windows GUI for injecting DLLs into, and ejecting them from, running processes. 
 ### Demo tools and profiles
 
 - **Download demo tools** (Profiles page) installs the latest official signed x64 HydraHook samples in Manager’s data directory. The first-run prompt can be dismissed permanently. The `Demo tools` profile starts with every DLL unchecked.
+- To keep G1 current, enable **Follow signed demos by filename on startup** for that profile. Use **Download demo tools** to refresh now. The manual installation remains available for portable imports.
+- **Startup** checks the latest stable x64 archive digest for opted-in profiles and skips unchanged installations. Other remembered watches arm before this check.
+- Manager records running instances before the check. New instances still running when it finishes are eligible for auto-load. Changing the remembered profile during the check takes effect on the next launch.
+- **Recovery** keeps the saved paths after a failed check or download. A failed update save leaves watches and profile paths unchanged.
+- **Multiple windows** can change unrelated preferences without blocking watch restoration. Manager verifies the saved target and DLLs when queuing auto-load. Stop can withdraw permission after a rename or signed demo update.
+- **Reopen Manager before saving again** if another window saved changes. If deletion fails, the row stays visible for retry and Manager tries to withdraw both permissions.
+- **Close older Manager versions** before enabling updates. They ignore the settings lock and can overwrite newer settings.
+- Following replaces matching filenames (Locksmith, Audio, ImGui, FPS, DirectXTK and OpenCV), including paths to custom builds of those names. Other rows and checkboxes stay unchanged. Leave following off to pin your own builds. A manual update stops an affected active watch. Re-arm it for future launches. Loaded DLLs stay in use until unloaded or the game exits.
 - Each profile has a target executable, inject trigger, delay, DLL list, and optional **Remember auto-load on startup**. **Inject into running target** injects the checked DLLs into matching processes. **Arm watch** injects future launches. Changing the target or DLLs clears remembered auto-load. **Stop** on the banner disarms the watch and clears that preference.
 - **Save as profile…** on the Processes page snapshots the ad-hoc DLL list (and current watch target, if any) into a named profile without replacing that page’s DLL list.
 
+Manager verifies Authenticode and the HydraHook publisher public key before installing demo DLLs. A signing key rotation requires updating the pin in DemoToolsService before releasing builds signed with the new key.
+
 ### Portable profiles
 
-Use **Import…** / **Export…** on the Profiles page, or open a `.hhprofile` file with `HydraHookManager.exe`. Manager previews the profile before saving it. Opening Manager with a profile starts disarmed, and confirming an import stops any active watch in that window. Export only includes official demo tools and an executable filename. A profile can reference locally available demo tools and an optional watch target.
+Use **Import…** / **Export…** on the Profiles page, or open a `.hhprofile` file with `HydraHookManager.exe`. Manager previews the profile before saving it. Opening Manager with a profile starts disarmed, and a successfully saved import stops any active watch in that window. If saving fails, the current profile and watch stay active. Export only includes official demo tools and an executable filename. A profile can reference locally available demo tools and an optional watch target.
 
 ```json
 {
@@ -79,7 +89,7 @@ Use **Import…** / **Export…** on the Profiles page, or open a `.hhprofile` f
 }
 ```
 
-Tool IDs are `imgui`, `fps`, `directxtk`, `opencv`, and `locksmith`. `watch` is optional. Saved profile names must be unique.
+Version 1 tool IDs are `imgui`, `fps`, `directxtk`, `opencv`, and `locksmith`. Profiles containing `audio` use version 2 and can include all six tools. Older readers reject version 2. `watch` is optional. Saved profile names must be unique.
 
 The release also publishes `Gothic-1-Remake-Locksmith.hhprofile` next to the zip. It is the Locksmith overlay for Gothic 1 Remake (`G1R-Win64-Shipping.exe`, wait for window). Gothic is a trademark of its respective owners; this profile is an unofficial HydraHook overlay helper.
 
