@@ -34,15 +34,48 @@ public sealed class JsonSettingsService : ISettingsService
         ? !File.Exists(_path)
         : File.ReadAllBytes(_path).AsSpan().SequenceEqual(_snapshot);
 
-    public bool IsSnapshotCurrent()
+    private FileStream AcquireLease()
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return File.Open(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) == 32 && attempt < 5)
+            {
+                Thread.Sleep(10);
+            }
+        }
+    }
+
+    // Legacy Manager always creates and moves this exact staging path. Exclude both
+    // operations during commit, leaving any pre-existing legacy file untouched.
+    internal FileStream GuardLegacyStaging()
+    {
+        string path = _path + ".tmp";
+        return File.Exists(path)
+            ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)
+            : new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+    }
+
+    public bool TryQueueRemembered(InjectionProfile expected, Action queue)
     {
         lock (_saveLock)
         {
             try
             {
-                _ = Current;
-                using FileStream lease = File.Open(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                return MatchesSnapshot();
+                using FileStream lease = AcquireLease();
+                using FileStream guard = GuardLegacyStaging();
+                var saved = new JsonSettingsService(_path, _logger).Current.Profiles.FirstOrDefault(p => p.RememberAutoLoad);
+                if (saved is null || !expected.RememberAutoLoad ||
+                    JsonSerializer.Serialize(saved, Options) != JsonSerializer.Serialize(expected, Options))
+                {
+                    return false;
+                }
+
+                queue();
+                return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -50,6 +83,34 @@ public sealed class JsonSettingsService : ISettingsService
                 return false;
             }
         }
+    }
+
+    public bool RevokeRemembered(string name)
+    {
+        // Use a fresh snapshot for this narrow edit. Keep the stale window's own
+        // snapshot intact so a later ordinary save cannot undo unrelated edits.
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            var latest = new JsonSettingsService(_path, _logger);
+            var profile = latest.Current.Profiles.FirstOrDefault(p => p.RememberAutoLoad);
+            if (latest._snapshot is null)
+            {
+                return false;
+            }
+
+            if (profile is null || !string.Equals(profile.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            profile.RememberAutoLoad = false;
+            if (latest.Save())
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public bool Save(Action? beforeWrite = null)
@@ -68,7 +129,7 @@ public sealed class JsonSettingsService : ISettingsService
                 // Serialize writers across Manager instances and reject stale grants.
                 // Keep the lock across the consent check, path changes and atomic replace.
                 _ = Current;
-                using FileStream lease = File.Open(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                using FileStream lease = AcquireLease();
                 if (!MatchesSnapshot())
                 {
                     _logger?.LogWarning("Settings changed in another instance. Reopen Manager before saving.");
@@ -90,6 +151,7 @@ public sealed class JsonSettingsService : ISettingsService
                 try
                 {
                     File.WriteAllBytes(temp, next);
+                    using FileStream guard = GuardLegacyStaging();
                     if (!MatchesSnapshot())
                     {
                         return false;

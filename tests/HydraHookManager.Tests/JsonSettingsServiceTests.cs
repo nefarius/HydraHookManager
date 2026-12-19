@@ -273,10 +273,8 @@ public sealed class JsonSettingsServiceTests : IDisposable
         Assert.True(first.Save());
         JsonSettingsService stale = new(SettingsPath);
         Assert.True(stale.Current.Profiles.Single().FollowSignedDemos);
-        Assert.True(stale.IsSnapshotCurrent());
         first.Current.Profiles.Single().FollowSignedDemos = false;
         Assert.True(first.Save());
-        Assert.False(stale.IsSnapshotCurrent());
         bool applied = false;
         Assert.False(stale.Save(() => applied = true));
         Assert.False(applied);
@@ -296,9 +294,80 @@ public sealed class JsonSettingsServiceTests : IDisposable
         }));
 
         Assert.Equal("{}", File.ReadAllText(SettingsPath));
-        Assert.False(service.IsSnapshotCurrent());
         Assert.Equal("legacy", File.ReadAllText(SettingsPath + ".tmp"));
         Assert.Single(Directory.GetFiles(Path.GetDirectoryName(SettingsPath)!, "*.tmp"));
+    }
+
+    private JsonSettingsService SaveRemembered()
+    {
+        JsonSettingsService service = new(SettingsPath);
+        service.Current.Profiles.Add(new InjectionProfile
+        {
+            Name = "G1",
+            Watch = new WatchConfig { Target = "game.exe" },
+            Dlls = [new() { Path = @"C:\Tools\demo.dll", IsChecked = true }],
+            RememberAutoLoad = true
+        });
+        Assert.True(service.Save());
+        return service;
+    }
+
+    [Fact]
+    public void Restore_accepts_unrelated_preferences_and_excludes_writers_through_queue()
+    {
+        var service = SaveRemembered();
+        var other = new JsonSettingsService(SettingsPath);
+        other.Current.LastUpdateCheckDate = new DateOnly(2026, 12, 19);
+        Assert.True(other.Save());
+        var expected = service.Current.Profiles.Single();
+        other.Current.Profiles.Single().RememberAutoLoad = false;
+        bool queued = false;
+        Assert.True(service.TryQueueRemembered(expected, () =>
+        {
+            Assert.False(other.Save());
+            queued = true;
+        }));
+        Assert.True(queued);
+        Assert.True(other.Save());
+        Assert.False(service.TryQueueRemembered(expected, () => Assert.Fail("Revoked watch queued")));
+    }
+
+    [Fact]
+    public void Stale_stop_revokes_only_the_remembered_profile()
+    {
+        var service = SaveRemembered();
+        var other = new JsonSettingsService(SettingsPath);
+        other.Current.SortKey = "Pid";
+        Assert.True(other.Save());
+        Assert.False(service.Save());
+        Assert.True(service.RevokeRemembered("G1"));
+        Assert.False(service.Save());
+        var saved = new JsonSettingsService(SettingsPath).Current;
+        Assert.Equal("Pid", saved.SortKey);
+        Assert.False(saved.Profiles.Single().RememberAutoLoad);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Legacy_staging_cannot_be_created_or_moved_during_final_replace(bool existing)
+    {
+        var service = SaveRemembered();
+        string legacy = SettingsPath + ".tmp";
+        if (existing)
+            File.WriteAllText(legacy, "legacy");
+
+        using (service.GuardLegacyStaging())
+        {
+            Assert.ThrowsAny<IOException>(() => { using var writer = File.Create(legacy); });
+            Assert.ThrowsAny<IOException>(() => File.Move(legacy, SettingsPath, overwrite: true));
+        }
+
+        Assert.True(new JsonSettingsService(SettingsPath).Current.Profiles.Single().RememberAutoLoad);
+        if (existing)
+            Assert.Equal("legacy", File.ReadAllText(legacy));
+        else
+            Assert.False(File.Exists(legacy));
     }
 
     [Fact]

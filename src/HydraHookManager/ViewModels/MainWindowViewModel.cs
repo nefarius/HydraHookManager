@@ -285,7 +285,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _scanCts?.Cancel();
     }
 
-    public void SaveSettings()
+    public void SaveSettings() => SaveSettings(null);
+
+    private void SaveSettings(string? revokeOnConflict)
     {
         AppSettings settings = _settingsService.Current;
         settings.Dlls = DllItems.Select(item => new DllEntrySetting { Path = item.Path, IsChecked = item.IsChecked }).ToList();
@@ -300,6 +302,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         settings.ActiveProfileName = string.IsNullOrWhiteSpace(ActiveProfileName) ? null : ActiveProfileName;
         if (!_settingsService.Save())
         {
+            if (revokeOnConflict is not null && _settingsService.RevokeRemembered(revokeOnConflict))
+            {
+                _notifications.Show("Settings", "Auto-load is off for this profile. Reopen Manager to see other saved changes.",
+                    NotificationSeverity.Warning);
+                return;
+            }
+
             _notifications.Show(
                 "Settings",
                 "Could not save settings. Remember auto-load and other changes may return after restart.",
@@ -501,13 +510,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void DisarmWatch()
     {
         string? name = _watchSession?.ProfileName ?? _pendingArm?.ProfileName;
-        if (name is not null && FindProfile(name) is InjectionProfile profile)
+        string? revoke = null;
+        if (name is not null && FindProfile(name) is { RememberAutoLoad: true } profile)
         {
+            revoke = name;
             ClearRememberedAutoLoad(profile);
         }
 
         StopWatch();
-        SaveSettings();
+        SaveSettings(revoke);
     }
 
     private void StopWatch()

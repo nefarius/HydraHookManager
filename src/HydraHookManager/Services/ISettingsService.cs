@@ -9,8 +9,11 @@ public interface ISettingsService
     /// </summary>
     AppSettings Current { get; }
 
-    /// <summary>Checks the last loaded or saved snapshot without writing settings.</summary>
-    bool IsSnapshotCurrent();
+    /// <summary>Queues a matching saved watch while holding the settings lease.</summary>
+    bool TryQueueRemembered(InjectionProfile expected, Action queue);
+
+    /// <summary>Revokes the named watch without overwriting concurrent unrelated edits.</summary>
+    bool RevokeRemembered(string name);
 
     /// <summary>
     ///     Writes <see cref="Current" /> atomically. Failures are logged and never thrown.

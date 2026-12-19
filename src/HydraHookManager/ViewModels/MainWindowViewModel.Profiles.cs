@@ -588,19 +588,14 @@ public sealed partial class MainWindowViewModel
             return Task.CompletedTask;
         }
 
-        if (!_settingsService.IsSnapshotCurrent())
-        {
-            _notifications.Show("Watch", "Could not verify saved settings. Reopen Manager before restoring auto-load.",
-                NotificationSeverity.Warning);
-            return Task.CompletedTask;
-        }
-
         SelectProfileByName(profile.Name);
-        return ArmSelectedProfileWatchAsync();
+        return ArmProfileAsync(restoring: true);
     }
 
     [RelayCommand(CanExecute = nameof(CanUseSelectedProfile))]
-    private Task ArmSelectedProfileWatchAsync()
+    private Task ArmSelectedProfileWatchAsync() => ArmProfileAsync(restoring: false);
+
+    private Task ArmProfileAsync(bool restoring)
     {
         InjectionProfile? profile = SelectedProfileItem?.Profile;
         WatchConfig? watch = profile?.Watch;
@@ -617,7 +612,18 @@ public sealed partial class MainWindowViewModel
             return Task.CompletedTask;
         }
 
-        QueueArm(watch, dlls, profile.Name);
+        void Queue() => QueueArm(watch, dlls, profile.Name);
+        if (!restoring)
+        {
+            Queue();
+        }
+        else if (!_settingsService.TryQueueRemembered(profile, Queue))
+        {
+            _notifications.Show("Watch", "Could not verify saved settings. Reopen Manager before restoring auto-load.",
+                NotificationSeverity.Warning);
+            return Task.CompletedTask;
+        }
+
         return RunRefreshAsync(userInitiated: true);
     }
 

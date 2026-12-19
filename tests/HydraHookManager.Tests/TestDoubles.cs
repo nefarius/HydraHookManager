@@ -201,7 +201,14 @@ internal sealed class FakeSettingsService : ISettingsService
 
     public bool SnapshotCurrent { get; set; } = true;
 
-    public bool IsSnapshotCurrent() => SnapshotCurrent;
+    public bool TryQueueRemembered(InjectionProfile expected, Action queue)
+    {
+        if (SnapshotCurrent)
+            queue();
+        return SnapshotCurrent;
+    }
+
+    public bool RevokeRemembered(string name) => SaveSucceeds;
 
     public bool Save(Action? beforeWrite = null)
     {
