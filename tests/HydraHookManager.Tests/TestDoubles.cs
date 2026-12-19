@@ -35,6 +35,20 @@ internal sealed class FakeProcessService : IProcessService
     public Dictionary<int, long> LiveCreationTimes { get; } = [];
 
     public int GetCalls { get; private set; }
+    public int WatchCalls { get; private set; }
+    public int IconCalls { get; private set; }
+
+    public async Task<IReadOnlyList<ProcessInfo>> GetWatchCandidatesAsync(WatchConfig watch, CancellationToken cancellationToken)
+    {
+        WatchCalls++;
+        if (Hold is not null)
+        {
+            await Hold.WaitAsync(cancellationToken);
+        }
+
+        return Processes.Where(process => string.Equals(WatchPolicy.ExecutableKey(process.Name),
+            WatchPolicy.ExecutableKey(watch.Target), StringComparison.OrdinalIgnoreCase)).ToList();
+    }
 
     public Exception? Failure { get; set; }
 
@@ -58,6 +72,7 @@ internal sealed class FakeProcessService : IProcessService
 
     public Task PopulateMissingIconsAsync(IReadOnlyList<ProcessInfo> processes, CancellationToken cancellationToken = default)
     {
+        IconCalls++;
         return Task.CompletedTask;
     }
 
