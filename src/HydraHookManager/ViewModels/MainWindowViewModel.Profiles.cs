@@ -109,6 +109,8 @@ public sealed partial class MainWindowViewModel
         return false;
     }
 
+    private int _rememberPreferenceVersion;
+
     internal async Task RefreshDemosAndRestoreWatchAsync(Func<Task> refresh)
     {
         var remembered = Settings.Profiles.FirstOrDefault(p => p.RememberAutoLoad);
@@ -120,8 +122,11 @@ public sealed partial class MainWindowViewModel
         }
 
         int initialVersion = _armVersion;
+        int preferenceVersion = _rememberPreferenceVersion;
         await refresh();
-        if (initialVersion == _armVersion && _pendingArm is null && _watchSession is null)
+        if (remembered is not null && remembered.RememberAutoLoad && Settings.Profiles.Contains(remembered)
+            && preferenceVersion == _rememberPreferenceVersion && initialVersion == _armVersion
+            && _pendingArm is null && _watchSession is null)
         {
             await RestoreRememberedWatchAsync();
         }
@@ -583,6 +588,13 @@ public sealed partial class MainWindowViewModel
             return Task.CompletedTask;
         }
 
+        if (!_settingsService.IsSnapshotCurrent())
+        {
+            _notifications.Show("Watch", "Could not verify saved settings. Reopen Manager before restoring auto-load.",
+                NotificationSeverity.Warning);
+            return Task.CompletedTask;
+        }
+
         SelectProfileByName(profile.Name);
         return ArmSelectedProfileWatchAsync();
     }
@@ -855,6 +867,7 @@ public sealed partial class MainWindowViewModel
             profile.RememberAutoLoad = false;
         }
 
+        _rememberPreferenceVersion++;
         foreach (ProfileListItem item in ProfileItems)
         {
             item.Refresh();

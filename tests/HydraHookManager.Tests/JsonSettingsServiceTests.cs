@@ -273,13 +273,32 @@ public sealed class JsonSettingsServiceTests : IDisposable
         Assert.True(first.Save());
         JsonSettingsService stale = new(SettingsPath);
         Assert.True(stale.Current.Profiles.Single().FollowSignedDemos);
+        Assert.True(stale.IsSnapshotCurrent());
         first.Current.Profiles.Single().FollowSignedDemos = false;
         Assert.True(first.Save());
+        Assert.False(stale.IsSnapshotCurrent());
         bool applied = false;
         Assert.False(stale.Save(() => applied = true));
         Assert.False(applied);
         Assert.False(stale.Save());
         Assert.False(new JsonSettingsService(SettingsPath).Current.Profiles.Single().FollowSignedDemos);
+    }
+
+    [Fact]
+    public void Legacy_writer_during_commit_keeps_its_settings_and_its_staging_file()
+    {
+        JsonSettingsService service = new(SettingsPath);
+        Assert.True(service.Save());
+        Assert.False(service.Save(() =>
+        {
+            File.WriteAllText(SettingsPath, "{}");
+            File.WriteAllText(SettingsPath + ".tmp", "legacy");
+        }));
+
+        Assert.Equal("{}", File.ReadAllText(SettingsPath));
+        Assert.False(service.IsSnapshotCurrent());
+        Assert.Equal("legacy", File.ReadAllText(SettingsPath + ".tmp"));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(SettingsPath)!, "*.tmp"));
     }
 
     [Fact]

@@ -30,11 +30,33 @@ public sealed class JsonSettingsService : ISettingsService
 
     public AppSettings Current => _current.Value;
 
+    private bool MatchesSnapshot() => _snapshot is null
+        ? !File.Exists(_path)
+        : File.ReadAllBytes(_path).AsSpan().SequenceEqual(_snapshot);
+
+    public bool IsSnapshotCurrent()
+    {
+        lock (_saveLock)
+        {
+            try
+            {
+                _ = Current;
+                using FileStream lease = File.Open(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                return MatchesSnapshot();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger?.LogWarning(ex, "Could not verify settings at {Path}", _path);
+                return false;
+            }
+        }
+    }
+
     public bool Save(Action? beforeWrite = null)
     {
         lock (_saveLock)
         {
-            string temp = _path + ".tmp";
+            string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 string? directory = Path.GetDirectoryName(_path);
@@ -47,8 +69,7 @@ public sealed class JsonSettingsService : ISettingsService
                 // Keep the lock across the consent check, path changes and atomic replace.
                 _ = Current;
                 using FileStream lease = File.Open(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                if (File.Exists(_path) != (_snapshot is not null) ||
-                    (_snapshot is not null && !File.ReadAllBytes(_path).AsSpan().SequenceEqual(_snapshot)))
+                if (!MatchesSnapshot())
                 {
                     _logger?.LogWarning("Settings changed in another instance. Reopen Manager before saving.");
                     return false;
@@ -64,8 +85,26 @@ public sealed class JsonSettingsService : ISettingsService
                 }
 
                 byte[] next = JsonSerializer.SerializeToUtf8Bytes(Current, Options);
-                File.WriteAllBytes(temp, next);
-                File.Move(temp, _path, overwrite: true);
+                // Older Managers ignore the lease and use a fixed .tmp path.
+                // Keep staging independent and detect legacy saves during serialization.
+                try
+                {
+                    File.WriteAllBytes(temp, next);
+                    if (!MatchesSnapshot())
+                    {
+                        return false;
+                    }
+
+                    File.Move(temp, _path, overwrite: true);
+                }
+                finally
+                {
+                    if (File.Exists(temp))
+                    {
+                        File.Delete(temp);
+                    }
+                }
+
                 _snapshot = next;
                 return true;
             }

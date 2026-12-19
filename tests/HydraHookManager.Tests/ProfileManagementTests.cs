@@ -592,6 +592,69 @@ public class ProfileManagementTests
         Assert.Single(_injector.Calls);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Deferred_restore_requires_current_settings_even_without_download(bool registrationAttempted)
+    {
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("Original");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileFollowSignedDemos = true;
+        vm.SelectedProfileRememberAutoLoad = true;
+
+        await vm.RefreshDemosAndRestoreWatchAsync(() =>
+        {
+            _settings.SnapshotCurrent = false;
+            if (registrationAttempted)
+            {
+                _settings.SaveSucceeds = false;
+                Assert.False(vm.RegisterDemoTools(@"C:\Demos", "new", automatic: true));
+            }
+
+            return Task.CompletedTask;
+        });
+
+        Assert.False(vm.IsWatchArmed);
+        AddGame(27);
+        await vm.RefreshAsync();
+        Assert.Empty(_injector.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Remember_changes_during_refresh_only_take_effect_on_next_start(bool switchProfile)
+    {
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("Original");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileFollowSignedDemos = true;
+        vm.SelectedProfileRememberAutoLoad = true;
+
+        await vm.RefreshDemosAndRestoreWatchAsync(() =>
+        {
+            if (switchProfile)
+            {
+                vm.CreateProfile("Next");
+                vm.SetSelectedProfileTarget(Game);
+                vm.AddProfileDlls([Dll]);
+            }
+            else
+            {
+                vm.SelectedProfileRememberAutoLoad = false;
+            }
+
+            vm.SelectedProfileRememberAutoLoad = true;
+            return Task.CompletedTask;
+        });
+
+        Assert.True(vm.SelectedProfileRememberAutoLoad);
+        Assert.False(vm.IsWatchArmed);
+    }
+
     [Fact]
     public async Task Interactive_watch_wins_during_startup_refresh()
     {

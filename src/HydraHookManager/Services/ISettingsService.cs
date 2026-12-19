@@ -9,6 +9,9 @@ public interface ISettingsService
     /// </summary>
     AppSettings Current { get; }
 
+    /// <summary>Checks the last loaded or saved snapshot without writing settings.</summary>
+    bool IsSnapshotCurrent();
+
     /// <summary>
     ///     Writes <see cref="Current" /> atomically. Failures are logged and never thrown.
     /// </summary>
