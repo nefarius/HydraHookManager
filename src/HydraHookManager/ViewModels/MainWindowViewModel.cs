@@ -464,7 +464,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var scan = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime, token);
             token.ThrowIfCancellationRequested();
             var current = _watchCandidates.FirstOrDefault(row => row.InstanceKey == key);
-            // A final check can reject this launch while its older scan is outstanding.
+            // A newer operation can supersede this row while its scan is outstanding.
             if (current is null || _batchGraphics.ContainsKey(key))
             {
                 continue;
@@ -482,11 +482,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (pending.Contains(process))
             {
                 _batchGraphics[key] = current.GraphicsApi;
-                if (scan.AccessState == ProcessAccessState.Accessible && !WatchPolicy.HasDirect3DRuntime(current.GraphicsApi))
-                {
-                    // Another row can still be awaiting inspection. This one is known negative.
-                    session.ReadySinceTicks.Remove(key);
-                }
+                ResetDelayOnUnload(session, key, scan);
             }
         }
     }
@@ -1529,13 +1525,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return count;
     }
 
+    private static void ResetDelayOnUnload(WatchSessionState? session, ProcessInstanceKey key, ModuleScanResult scan)
+    {
+        // Invalidate the reservation at publication, even while a final check is in flight.
+        if (session?.Config.Trigger == WatchTrigger.WaitForDirect3D &&
+            scan.AccessState == ProcessAccessState.Accessible && !WatchPolicy.HasDirect3DRuntime(scan.GraphicsApi))
+        {
+            session.ReadySinceTicks.Remove(key);
+        }
+    }
+
     private void InvalidateModuleObservation(ProcessInstanceKey key)
     {
-        // A minimized scan started during recovery may finish after the ledger update.
-        // Cancel its publication as well as discarding any already published result.
-        CancelWatchPoll();
         _scans.Remove(key);
         _lastScanTicks.Remove(key);
+        // Supersede only this instance's outstanding result. Other processes still
+        // need their observations for recovery when the batch completes.
+        if (_watchScan is not null)
+        {
+            _batchGraphics[key] = null;
+            if (_watchCandidates.FirstOrDefault(row => row.InstanceKey == key) is { } current)
+                current.GraphicsApi = null;
+        }
     }
 
     private void RememberInjection(ProcessInfo selected, IReadOnlyList<string> dlls, bool eject)
@@ -1685,6 +1696,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         long now = Environment.TickCount64;
         foreach ((ProcessInstanceKey key, ModuleScanResult result) in results)
         {
+            ResetDelayOnUnload(_watchSession, key, result);
             _scans[key] = result;
             _lastScanTicks[key] = now;
         }
@@ -2220,16 +2232,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             session.HandledInstances.Remove(key);
             session.ReadySinceTicks.Remove(key);
             process.GraphicsApi = null;
-            _scans.Remove(key);
-            _lastScanTicks.Remove(key);
-            // Leave unrelated recovery scans running. Supersede only this row.
-            if (_watchScan is not null)
-            {
-                _batchGraphics[key] = null;
-                if (_watchCandidates.FirstOrDefault(row => row.InstanceKey == key) is { } current)
-                    current.GraphicsApi = null;
-            }
-
+            InvalidateModuleObservation(key);
             return;
         }
 

@@ -235,8 +235,10 @@ public class ProfileManagementTests
         Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
     }
 
-    [Fact]
-    public async Task Unload_while_final_scan_is_pending_invalidates_elapsed_delay()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unload_while_final_scan_is_pending_invalidates_elapsed_delay(bool restore)
     {
         var vm = CreateViewModel();
         vm.AddDlls([Dll]);
@@ -251,10 +253,16 @@ public class ProfileManagementTests
         var final = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _scanner.ScheduledScans.Enqueue(batch.Task);
         _scanner.ScheduledScans.Enqueue(final.Task);
+        if (restore)
+            vm.SetMinimized(false);
         Task poll = vm.RefreshIfIdleAsync();
         Assert.True(vm.IsOperationRunning);
+        if (restore)
+            Assert.Equal("D3D11", Assert.Single(vm.CurrentProcesses).GraphicsApi);
         batch.SetResult(new ModuleScanResult(ProcessAccessState.Accessible, [], null));
         await poll;
+        if (restore)
+            await WaitUntilAsync(() => vm.CurrentProcesses.Single().GraphicsApi is null);
         final.SetResult(_scanner.Result);
         await WaitUntilAsync(() => !vm.IsOperationRunning);
         Assert.Empty(_injector.Calls);
@@ -265,8 +273,10 @@ public class ProfileManagementTests
         Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
     }
 
-    [Fact]
-    public async Task Refusing_one_launch_does_not_cancel_another_instances_monitor()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Adopting_or_refusing_one_launch_preserves_another_instances_monitor(bool adopt)
     {
         var vm = CreateViewModel();
         vm.AddDlls([Dll]);
@@ -284,7 +294,9 @@ public class ProfileManagementTests
         var monitor = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _scanner.ScheduledScans.Enqueue(Task.FromResult(ready)); // 13 is ready
         _scanner.ScheduledScans.Enqueue(monitor.Task); // 12 is already managed
-        _scanner.ScheduledScans.Enqueue(Task.FromResult(missing)); // 13 fails its final check
+        var loaded = new ModuleScanResult(ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("HydraHook-FPS.dll", Dll, 0x1000, 4096)], "D3D11");
+        _scanner.ScheduledScans.Enqueue(Task.FromResult(adopt ? loaded : missing));
         Task poll = vm.RefreshIfIdleAsync();
         Assert.Empty(_scanner.ScheduledScans);
         monitor.SetResult(ready);
