@@ -25,6 +25,7 @@ public class DemoToolsAndProfileTests
             data.Position = 0;
             DemoToolsService.ExtractTools(data, directory.FullName, new FakeDllInspector(), _ => true);
             Assert.Equal(includeLocksmith, File.Exists(Path.Combine(directory.FullName, "HydraHook-Locksmith.dll")));
+            Assert.Equal(includeLocksmith, File.Exists(Path.Combine(directory.FullName, "HydraHook-Audio.dll")));
             Assert.False(File.Exists(escaped));
         }
         finally
@@ -124,6 +125,37 @@ public class DemoToolsAndProfileTests
     }
 
     [Fact]
+    public void Audio_profiles_round_trip_all_six_tools_and_reject_duplicates()
+    {
+        InjectionProfile profile = new()
+        {
+            Name = "All",
+            Dlls = DemoToolsService.Tools.Values.Select(name => new DllEntrySetting { Path = name }).ToList()
+        };
+        Assert.True(PortableProfile.TryCreate(profile, out var portable, out _));
+        Assert.Equal(2, portable!.Version);
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, "all.hhprofile");
+            PortableProfile.Write(path, portable);
+            Assert.Equal(DemoToolsService.Tools.Keys, PortableProfile.Read(path).Tools);
+            profile.Dlls.Add(profile.Dlls[0]);
+            Assert.False(PortableProfile.TryCreate(profile, out _, out _));
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void Rejects_unrelated_publisher_keys()
+    {
+        Assert.False(DemoToolsService.IsPublisherKey([1, 2, 3]));
+    }
+
+    [Fact]
     public void Export_rejects_custom_dlls()
     {
         InjectionProfile profile = new()
@@ -137,6 +169,7 @@ public class DemoToolsAndProfileTests
     }
 
     [Theory]
+    [InlineData("""{"version":1,"name":"Demo","tools":["audio"]}""")]
     [InlineData("""{"version":2,"name":"Demo","tools":["fps"]}""")]
     [InlineData("""{"version":1,"name":"Demo","tools":["../../outside.dll"]}""")]
     [InlineData("""{"version":1,"name":"Demo","tools":["fps"],"watch":{"target":"c:/Game.exe"}}""")]
@@ -166,7 +199,7 @@ public class DemoToolsAndProfileTests
         {
             foreach (string name in DemoToolsService.Tools.Values.Append("HydraHook.dll").Append("Arial.spritefont"))
             {
-                if (!includeLocksmith && name == "HydraHook-Locksmith.dll")
+                if (!includeLocksmith && name is "HydraHook-Locksmith.dll" or "HydraHook-Audio.dll")
                 {
                     continue;
                 }

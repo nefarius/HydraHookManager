@@ -266,6 +266,218 @@ public sealed class JsonSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public void Concurrent_revocation_blocks_a_stale_update_and_later_saves()
+    {
+        JsonSettingsService first = new(SettingsPath);
+        first.Current.Profiles.Add(new InjectionProfile { Name = "G1", FollowSignedDemos = true });
+        Assert.True(first.Save());
+        JsonSettingsService stale = new(SettingsPath);
+        Assert.True(stale.Current.Profiles.Single().FollowSignedDemos);
+        first.Current.Profiles.Single().FollowSignedDemos = false;
+        Assert.True(first.Save());
+        bool applied = false;
+        Assert.False(stale.Save(() => applied = true));
+        Assert.False(applied);
+        Assert.False(stale.Save());
+        Assert.False(new JsonSettingsService(SettingsPath).Current.Profiles.Single().FollowSignedDemos);
+    }
+
+    [Fact]
+    public void Legacy_writer_during_commit_keeps_its_settings_and_its_staging_file()
+    {
+        JsonSettingsService service = new(SettingsPath);
+        Assert.True(service.Save());
+        Assert.False(service.Save(() =>
+        {
+            File.WriteAllText(SettingsPath, "{}");
+            File.WriteAllText(SettingsPath + ".tmp", "legacy");
+        }));
+
+        Assert.Equal("{}", File.ReadAllText(SettingsPath));
+        Assert.Equal("legacy", File.ReadAllText(SettingsPath + ".tmp"));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(SettingsPath)!, "*.tmp"));
+    }
+
+    private JsonSettingsService SaveRemembered()
+    {
+        JsonSettingsService service = new(SettingsPath);
+        service.Current.Profiles.Add(new InjectionProfile
+        {
+            Name = "G1",
+            Watch = new WatchConfig { Target = "game.exe" },
+            Dlls = [new() { Path = @"C:\Tools\demo.dll", IsChecked = true }],
+            RememberAutoLoad = true
+        });
+        Assert.True(service.Save());
+        return service;
+    }
+
+    [Fact]
+    public void Restore_accepts_unrelated_preferences_and_excludes_writers_through_queue()
+    {
+        var service = SaveRemembered();
+        var other = new JsonSettingsService(SettingsPath);
+        other.Current.LastUpdateCheckDate = new DateOnly(2026, 12, 19);
+        Assert.True(other.Save());
+        var expected = service.Current.Profiles.Single();
+        other.Current.Profiles.Single().RememberAutoLoad = false;
+        bool queued = false;
+        Assert.True(service.TryQueueRemembered(expected, () =>
+        {
+            Assert.False(other.Save());
+            queued = true;
+        }));
+        Assert.True(queued);
+        Assert.True(other.Save());
+        Assert.False(service.TryQueueRemembered(expected, () => Assert.Fail("Revoked watch queued")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Revocation_survives_rename_and_signed_adoption(bool follow)
+    {
+        var service = SaveRemembered();
+        var original = service.Current.Profiles.Single();
+        original.FollowSignedDemos = true;
+        original.Dlls.Single().Path = @"C:\Old\HydraHook-FPS.dll";
+        Assert.True(service.Save());
+
+        var other = new JsonSettingsService(SettingsPath);
+        var profile = other.Current.Profiles.Single();
+        profile.Name = "Renamed";
+        other.Current.CachedDemoDirectory = @"C:\New";
+        other.Current.CachedDemoFiles = ["HydraHook-FPS.dll"];
+        profile.Dlls.Single().Path = @"C:\New\HydraHook-FPS.dll";
+        Assert.True(other.Save());
+        Assert.False(service.TryQueueRemembered(original, () => Assert.Fail("Unexpected path change")));
+        Assert.True(service.RevokeConsent("G1", follow));
+        var saved = new JsonSettingsService(SettingsPath).Current.Profiles.Single();
+        Assert.Equal("Renamed", saved.Name);
+        Assert.Equal(follow, saved.RememberAutoLoad);
+        Assert.Equal(!follow, saved.FollowSignedDemos);
+        Assert.Equal(@"C:\New\HydraHook-FPS.dll", saved.Dlls.Single().Path);
+    }
+
+    [Fact]
+    public void Legacy_profile_keeps_identity_after_first_save_and_rename()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, """
+            {"Profiles":[{"Name":"G1","RememberAutoLoad":true,"Watch":{"Target":"game.exe"},
+              "Dlls":[{"Path":"demo.dll","IsChecked":true}]}]}
+            """);
+        var first = new JsonSettingsService(SettingsPath);
+        Assert.True(first.Current.Profiles.Single().RememberAutoLoad);
+        var second = new JsonSettingsService(SettingsPath);
+        second.Current.Profiles.Single().Name = "Renamed";
+        Assert.True(second.Save());
+        Assert.True(first.RevokeConsent("G1"));
+        Assert.False(new JsonSettingsService(SettingsPath).Current.Profiles.Single().RememberAutoLoad);
+    }
+
+    [Fact]
+    public void Same_name_replacement_with_identical_paths_has_independent_consent()
+    {
+        var service = SaveRemembered();
+        var other = new JsonSettingsService(SettingsPath);
+        var old = other.Current.Profiles.Single();
+        other.Current.Profiles = [new InjectionProfile
+        {
+            Name = old.Name, Watch = old.Watch, Dlls = old.Dlls, RememberAutoLoad = true
+        }];
+        Assert.True(other.Save());
+        Assert.False(service.RevokeConsent("G1"));
+        Assert.True(new JsonSettingsService(SettingsPath).Current.Profiles.Single().RememberAutoLoad);
+    }
+
+    [Fact]
+    public void Follow_opt_out_does_not_cancel_unchanged_remembered_watch()
+    {
+        var service = SaveRemembered();
+        var profile = service.Current.Profiles.Single();
+        profile.FollowSignedDemos = true;
+        Assert.True(service.Save());
+        var other = new JsonSettingsService(SettingsPath);
+        other.Current.Profiles.Single().FollowSignedDemos = false;
+        Assert.True(other.Save());
+        bool queued = false;
+        Assert.True(service.TryQueueRemembered(profile, () => queued = true));
+        Assert.True(queued);
+    }
+
+    [Fact]
+    public void Stale_stop_revokes_only_the_remembered_profile()
+    {
+        var service = SaveRemembered();
+        var other = new JsonSettingsService(SettingsPath);
+        other.Current.SortKey = "Pid";
+        Assert.True(other.Save());
+        Assert.False(service.Save());
+        Assert.True(service.RevokeConsent("G1"));
+        Assert.False(service.Save());
+        var saved = new JsonSettingsService(SettingsPath).Current;
+        Assert.Equal("Pid", saved.SortKey);
+        Assert.False(saved.Profiles.Single().RememberAutoLoad);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Stale_revoke_rejects_replaced_target_or_dll_under_same_name(bool replaceTarget)
+    {
+        var service = SaveRemembered();
+        var other = new JsonSettingsService(SettingsPath);
+        var replacement = other.Current.Profiles.Single();
+        if (replaceTarget)
+            replacement.Watch!.Target = "other.exe";
+        else
+            replacement.Dlls.Single().Path = @"C:\Tools\other.dll";
+        Assert.True(other.Save());
+        Assert.False(service.RevokeConsent("G1"));
+        Assert.True(new JsonSettingsService(SettingsPath).Current.Profiles.Single().RememberAutoLoad);
+    }
+
+    [Fact]
+    public void Revoking_updates_preserves_remembered_watch_and_concurrent_preferences()
+    {
+        var service = SaveRemembered();
+        service.Current.Profiles.Single().FollowSignedDemos = true;
+        Assert.True(service.Save());
+        var other = new JsonSettingsService(SettingsPath);
+        other.Current.SortKey = "Pid";
+        Assert.True(other.Save());
+        Assert.True(service.RevokeConsent("G1", followDemos: true));
+        var saved = new JsonSettingsService(SettingsPath).Current;
+        Assert.Equal("Pid", saved.SortKey);
+        Assert.True(saved.Profiles.Single().RememberAutoLoad);
+        Assert.False(saved.Profiles.Single().FollowSignedDemos);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Legacy_staging_cannot_be_created_or_moved_during_final_replace(bool existing)
+    {
+        var service = SaveRemembered();
+        string legacy = SettingsPath + ".tmp";
+        if (existing)
+            File.WriteAllText(legacy, "legacy");
+
+        using (service.GuardLegacyStaging())
+        {
+            Assert.ThrowsAny<IOException>(() => { using var writer = File.Create(legacy); });
+            Assert.ThrowsAny<IOException>(() => File.Move(legacy, SettingsPath, overwrite: true));
+        }
+
+        Assert.True(new JsonSettingsService(SettingsPath).Current.Profiles.Single().RememberAutoLoad);
+        if (existing)
+            Assert.Equal("legacy", File.ReadAllText(legacy));
+        else
+            Assert.False(File.Exists(legacy));
+    }
+
+    [Fact]
     public void Save_overwrites_an_existing_file()
     {
         JsonSettingsService service = new(SettingsPath);

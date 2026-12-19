@@ -214,8 +214,26 @@ internal sealed class FakeSettingsService : ISettingsService
 
     public bool SaveSucceeds { get; set; } = true;
 
-    public bool Save()
+    public bool SnapshotCurrent { get; set; } = true;
+
+    public bool TryQueueRemembered(InjectionProfile expected, Action queue)
     {
+        if (SnapshotCurrent)
+            queue();
+        return SnapshotCurrent;
+    }
+
+    public List<(string Name, bool Follow)> Revocations { get; } = [];
+
+    public bool RevokeConsent(string name, bool followDemos = false)
+    {
+        Revocations.Add((name, followDemos));
+        return true;
+    }
+
+    public bool Save(Action? beforeWrite = null)
+    {
+        beforeWrite?.Invoke();
         SaveCount++;
         return SaveSucceeds;
     }

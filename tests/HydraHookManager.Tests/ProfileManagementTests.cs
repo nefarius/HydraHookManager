@@ -585,6 +585,341 @@ public class ProfileManagementTests
     }
 
     [Fact]
+    public async Task Followed_G1_profile_restores_with_updated_Locksmith_and_preserves_custom_rows()
+    {
+        const string old = @"C:\Previous\HydraHook-Locksmith.dll";
+        const string custom = @"C:\Mods\Other.dll";
+        InjectionProfile profile = new()
+        {
+            Name = "G1",
+            Dlls = [new() { Path = old }, new() { Path = custom, IsChecked = false }],
+            Watch = new WatchConfig { Target = Game },
+            RememberAutoLoad = true
+        };
+        InjectionProfile pinned = new() { Name = "Pinned", Dlls = [new() { Path = old }] };
+        _settings.Current.Profiles = [profile, pinned];
+        _settings.Current.ActiveProfileName = profile.Name;
+        MainWindowViewModel vm = CreateViewModel();
+        Assert.False(vm.HasFollowedDemos);
+        vm.SelectedProfileFollowSignedDemos = true;
+        Assert.True(vm.HasFollowedDemos);
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, "HydraHook-Locksmith.dll");
+            File.WriteAllBytes(path, [0]);
+            vm.RegisterDemoTools(directory.FullName, "current", automatic: true);
+            Assert.Equal(path, vm.ProfileDllItems[0].Path);
+            Assert.Equal(custom, vm.ProfileDllItems[1].Path);
+            Assert.False(vm.ProfileDllItems[1].IsChecked);
+            Assert.Equal(old, pinned.Dlls[0].Path);
+            Assert.False(vm.NeedsDemoDownload("current"));
+            Assert.True(vm.NeedsDemoDownload("new"));
+            Assert.True(profile.RememberAutoLoad);
+            await vm.RestoreRememberedWatchAsync();
+            AddGame(15);
+            await vm.RefreshAsync();
+            Assert.Equal([path], Assert.Single(_injector.Calls).Dlls);
+            File.Delete(path);
+            Assert.True(vm.NeedsDemoDownload("current"));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Missing_sample_keeps_the_entire_profile_on_the_previous_release()
+    {
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("Mixed");
+        string[] old = [Dll, @"C:\Tools\HydraHook-Audio.dll"];
+        vm.AddProfileDlls(old);
+        vm.SelectedProfileFollowSignedDemos = true;
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            File.WriteAllBytes(Path.Combine(directory.FullName, "HydraHook-FPS.dll"), [0]);
+            vm.RegisterDemoTools(directory.FullName, "partial");
+            Assert.Equal(old, vm.ProfileDllItems.Select(item => item.Path));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Automatic_install_preserves_manual_tools_and_skips_blocked_profiles_on_retry()
+    {
+        DirectoryInfo old = Directory.CreateTempSubdirectory();
+        DirectoryInfo next = Directory.CreateTempSubdirectory();
+        try
+        {
+            string locksmith = Path.Combine(old.FullName, "HydraHook-Locksmith.dll");
+            File.WriteAllBytes(locksmith, [0]);
+            File.WriteAllBytes(Path.Combine(next.FullName, "HydraHook-FPS.dll"), [0]);
+            MainWindowViewModel vm = CreateViewModel();
+            vm.RegisterDemoTools(old.FullName);
+            vm.CreateProfile("G1");
+            vm.AddProfileDlls([locksmith]);
+            vm.SelectedProfileFollowSignedDemos = true;
+            vm.CreateProfile("Duplicate");
+            vm.AddProfileDlls([Dll, @"C:\Different\HydraHook-FPS.dll"]);
+            vm.SelectedProfileFollowSignedDemos = true;
+            vm.RegisterDemoTools(next.FullName, "partial", automatic: true);
+            Assert.Equal(old.FullName, vm.Settings.DemoToolsPath);
+            Assert.Equal(locksmith, Assert.Single(vm.Settings.Profiles.Single(p => p.Name == "Demo tools").Dlls).Path);
+            Assert.Equal(locksmith, Assert.Single(vm.Settings.Profiles.Single(p => p.Name == "G1").Dlls).Path);
+            Assert.False(vm.NeedsDemoDownload("partial"));
+            Assert.True(vm.NeedsDemoDownload("changed"));
+        }
+        finally
+        {
+            old.Delete(true);
+            next.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Failed_registration_keeps_previous_paths_editor_and_watch(bool automatic)
+    {
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("G1");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileFollowSignedDemos = true;
+        vm.SelectedProfileRememberAutoLoad = true;
+        if (!automatic)
+        {
+            await vm.RestoreRememberedWatchAsync();
+        }
+
+        _settings.Current.DemoToolsDigest = "previous";
+        _settings.SaveSucceeds = false;
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            File.WriteAllBytes(Path.Combine(directory.FullName, Path.GetFileName(Dll)), [0]);
+            Assert.False(vm.RegisterDemoTools(directory.FullName, "next", automatic));
+            Assert.Equal("previous", vm.Settings.DemoToolsDigest);
+            Assert.Null(vm.Settings.CachedDemoDirectory);
+            Assert.Null(vm.Settings.DemoToolsPath);
+            Assert.Equal(Dll, Assert.Single(Assert.Single(vm.Settings.Profiles).Dlls).Path);
+            Assert.Equal(Dll, Assert.Single(vm.ProfileDllItems).Path);
+            if (automatic)
+            {
+                await vm.RestoreRememberedWatchAsync();
+            }
+
+            Assert.True(vm.IsWatchArmed);
+            AddGame(25);
+            await vm.RefreshAsync();
+            Assert.Equal([Dll], Assert.Single(_injector.Calls).Dlls);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task Failed_import_keeps_watch_and_profile_selection()
+    {
+        _settings.Current.DemoToolsPath = @"C:\Demos";
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("Original");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        await vm.ArmSelectedProfileWatchCommand.ExecuteAsync(null);
+        _settings.SaveSucceeds = false;
+        vm.ImportPortableProfile(new PortableProfile { Version = 1, Name = "New", Tools = ["fps"] });
+        Assert.True(vm.IsWatchArmed);
+        Assert.Equal("Original", vm.ActiveProfileName);
+        Assert.Single(vm.Settings.Profiles);
+        Assert.Single(vm.ProfileItems);
+        Assert.Equal("Settings", _notifications.Messages.Last().Title);
+    }
+
+    [Fact]
+    public async Task Unrelated_refresh_does_not_delay_remembered_watch()
+    {
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("Pinned");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileRememberAutoLoad = true;
+        vm.CreateProfile("Other");
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileFollowSignedDemos = true;
+
+        await vm.RefreshDemosAndRestoreWatchAsync(async () =>
+        {
+            Assert.True(vm.IsWatchArmed);
+            AddGame(26);
+            await vm.RefreshAsync();
+        });
+        Assert.Single(_injector.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Deferred_restore_requires_current_settings_even_without_download(bool registrationAttempted)
+    {
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("Original");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileFollowSignedDemos = true;
+        vm.SelectedProfileRememberAutoLoad = true;
+
+        await vm.RefreshDemosAndRestoreWatchAsync(() =>
+        {
+            _settings.SnapshotCurrent = false;
+            if (registrationAttempted)
+            {
+                _settings.SaveSucceeds = false;
+                Assert.False(vm.RegisterDemoTools(@"C:\Demos", "new", automatic: true));
+            }
+
+            return Task.CompletedTask;
+        });
+
+        Assert.False(vm.IsWatchArmed);
+        AddGame(27);
+        await vm.RefreshAsync();
+        Assert.Empty(_injector.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Remember_changes_during_refresh_only_take_effect_on_next_start(bool switchProfile)
+    {
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("Original");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileFollowSignedDemos = true;
+        vm.SelectedProfileRememberAutoLoad = true;
+
+        await vm.RefreshDemosAndRestoreWatchAsync(() =>
+        {
+            if (switchProfile)
+            {
+                vm.CreateProfile("Next");
+                vm.SetSelectedProfileTarget(Game);
+                vm.AddProfileDlls([Dll]);
+            }
+            else
+            {
+                vm.SelectedProfileRememberAutoLoad = false;
+            }
+
+            vm.SelectedProfileRememberAutoLoad = true;
+            return Task.CompletedTask;
+        });
+
+        Assert.True(vm.SelectedProfileRememberAutoLoad);
+        Assert.False(vm.IsWatchArmed);
+    }
+
+    [Fact]
+    public async Task Deferred_watch_handles_launch_during_download_but_skips_existing_instance()
+    {
+        var vm = CreateViewModel();
+        vm.CreateProfile("G1");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileFollowSignedDemos = true;
+        vm.SelectedProfileRememberAutoLoad = true;
+        AddGame(10);
+        await vm.RefreshDemosAndRestoreWatchAsync(() =>
+        {
+            AddGame(11);
+            return Task.CompletedTask;
+        });
+        Assert.Equal(11, Assert.Single(_injector.Calls).ProcessId);
+    }
+
+    [Fact]
+    public async Task Failed_delete_retains_row_and_withdraws_both_saved_grants()
+    {
+        var vm = CreateViewModel();
+        vm.CreateProfile("G1");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileRememberAutoLoad = true;
+        vm.SelectedProfileFollowSignedDemos = true;
+        await vm.RestoreRememberedWatchAsync();
+        _settings.SaveSucceeds = false;
+        vm.DeleteSelectedProfile();
+        Assert.False(vm.IsWatchArmed);
+        Assert.Equal("G1", vm.ActiveProfileName);
+        Assert.Equal("G1", Assert.Single(vm.Settings.Profiles).Name);
+        Assert.False(vm.SelectedProfileRememberAutoLoad);
+        Assert.False(vm.SelectedProfileFollowSignedDemos);
+        Assert.Contains(("G1", true), _settings.Revocations);
+        Assert.Contains(("G1", false), _settings.Revocations);
+    }
+
+    [Fact]
+    public async Task Failed_rename_keeps_saved_watch_identity_even_after_unchecking_remember()
+    {
+        var vm = CreateViewModel();
+        vm.CreateProfile("G1");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileRememberAutoLoad = true;
+        await vm.RestoreRememberedWatchAsync();
+        _settings.SaveSucceeds = false;
+        vm.RenameSelectedProfile("G2");
+        Assert.Equal("G1", vm.ActiveProfileName);
+        Assert.True(vm.IsSelectedProfileWatched);
+        vm.SelectedProfileRememberAutoLoad = false;
+        Assert.Equal(("G1", false), Assert.Single(_settings.Revocations));
+        vm.DisarmWatch();
+        Assert.Equal(2, _settings.Revocations.Count);
+        Assert.Equal(("G1", false), _settings.Revocations.Last());
+    }
+
+    [Fact]
+    public void Stale_follow_and_target_edits_request_separate_revocations()
+    {
+        var vm = CreateViewModel();
+        vm.CreateProfile("G1");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileFollowSignedDemos = true;
+        vm.SelectedProfileRememberAutoLoad = true;
+        _settings.SaveSucceeds = false;
+        vm.SelectedProfileFollowSignedDemos = false;
+        vm.SetSelectedProfileTarget("other.exe");
+        Assert.Contains(("G1", true), _settings.Revocations);
+        Assert.Contains(("G1", false), _settings.Revocations);
+    }
+
+    [Fact]
+    public async Task Interactive_watch_wins_during_startup_refresh()
+    {
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("Remembered");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileRememberAutoLoad = true;
+        vm.CreateProfile("Interactive");
+        vm.SetSelectedProfileTarget(@"C:\Other.exe");
+        vm.AddProfileDlls([Dll]);
+        await vm.RefreshDemosAndRestoreWatchAsync(() => vm.ArmSelectedProfileWatchCommand.ExecuteAsync(null));
+        Assert.True(vm.IsSelectedProfileWatched);
+        Assert.Equal("Interactive", vm.ActiveProfileName);
+    }
+
+    [Fact]
     public async Task Re_registering_demo_tools_stops_that_profile_watch()
     {
         DirectoryInfo first = Directory.CreateTempSubdirectory();

@@ -58,13 +58,14 @@ internal sealed class PortableProfile
         PortableProfile profile = JsonSerializer.Deserialize<PortableProfile>(json, JsonOptions)
             ?? throw new InvalidDataException("The profile file is empty.");
 
-        if (profile.Version != 1 || string.IsNullOrWhiteSpace(profile.Name)
+        if (profile.Version is not (1 or 2) || string.IsNullOrWhiteSpace(profile.Name)
             || profile.Name.Length > 80 || profile.Name.Any(char.IsControl)
-            || profile.Tools is null || profile.Tools.Length is < 1 or > 5
+            || profile.Tools is null || profile.Tools.Length < 1 || profile.Tools.Length > DemoToolsService.Tools.Count
+            || (profile.Version == 2) != profile.Tools.Contains("audio", StringComparer.OrdinalIgnoreCase)
             || profile.Tools.Any(tool => tool is null || !DemoToolsService.Tools.ContainsKey(tool))
             || profile.Tools.Distinct(StringComparer.OrdinalIgnoreCase).Count() != profile.Tools.Length)
         {
-            throw new InvalidDataException("Use profile version 1, a name, and distinct supported tool IDs.");
+            throw new InvalidDataException("Use version 2 for Audio or version 1 otherwise, a name, and distinct supported tool IDs.");
         }
 
         if (profile.Watch is WatchConfig watch
@@ -111,7 +112,7 @@ internal sealed class PortableProfile
             tools.Add(toolId);
         }
 
-        if (tools.Count is < 1 or > 5)
+        if (tools.Count < 1 || tools.Count > DemoToolsService.Tools.Count)
         {
             error = "Check at least one official demo tool before exporting.";
             return false;
@@ -147,7 +148,7 @@ internal sealed class PortableProfile
 
         portable = new PortableProfile
         {
-            Version = 1,
+            Version = tools.Contains("audio") ? 2 : 1,
             Name = name,
             Tools = [.. tools],
             Watch = watch
