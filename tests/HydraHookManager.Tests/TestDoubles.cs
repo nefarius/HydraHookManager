@@ -128,12 +128,18 @@ internal sealed class FakeModuleScanner : IModuleScannerService
 
     public Task? Hold { get; set; }
 
+    public int? HoldProcessId { get; set; }
+    public bool HoldNextOnly { get; set; }
+
     public Task<ModuleScanResult> ScanProcessAsync(int processId, long? expectedCreationTime, CancellationToken cancellationToken = default)
     {
         Calls.Add((processId, expectedCreationTime));
-        if (Hold is not null)
+        if (Hold is not null && (HoldProcessId is null || HoldProcessId == processId))
         {
-            return ScanAfterHoldAsync(processId, cancellationToken);
+            var pending = ScanAfterHoldAsync(processId, cancellationToken);
+            if (HoldNextOnly)
+                Hold = null;
+            return pending;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
