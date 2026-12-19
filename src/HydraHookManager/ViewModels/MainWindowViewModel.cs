@@ -42,6 +42,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private CancellationTokenSource? _watchPoll;
     private CancellationTokenSource? _watchScan;
     private IReadOnlyList<ProcessInfo> _watchCandidates = [];
+    private readonly Dictionary<ProcessInstanceKey, string?> _batchGraphics = [];
     private int? _selectedProcessId;
     private long? _selectedProcessCreationTime;
     private string? _selectedExePath;
@@ -367,6 +368,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         _watchPoll?.Cancel();
         _watchScan?.Cancel();
+        _batchGraphics.Clear();
         _watchCandidates = [];
     }
 
@@ -399,6 +401,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _watchCandidates = candidates;
             if (_watchScan is not null)
             {
+                // Enumeration replaces rows even when an earlier scan in this batch
+                // already established readiness for the same PID and creation time.
+                foreach (var row in candidates)
+                {
+                    if (_batchGraphics.TryGetValue(row.InstanceKey, out var graphics))
+                        row.GraphicsApi = graphics;
+                }
+
                 ConsiderAutoInject(candidates, inspectionPending: true);
                 return;
             }
@@ -428,7 +438,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (_watchPoll == poll)
                 _watchPoll = null;
             if (_watchScan == poll)
+            {
+                _batchGraphics.Clear();
                 _watchScan = null;
+            }
         }
     }
 
@@ -465,6 +478,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             current.GraphicsApi = scan.AccessState == ProcessAccessState.Accessible ? scan.GraphicsApi : null;
+            if (pending.Contains(process))
+            {
+                _batchGraphics[key] = current.GraphicsApi;
+                if (scan.AccessState == ProcessAccessState.Accessible && !WatchPolicy.HasDirect3DRuntime(current.GraphicsApi))
+                {
+                    // Another row can still be awaiting inspection. This one is known negative.
+                    session.ReadySinceTicks.Remove(key);
+                }
+            }
         }
     }
 

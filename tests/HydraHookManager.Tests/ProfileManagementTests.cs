@@ -184,6 +184,57 @@ public class ProfileManagementTests
         Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Overlapping_ticks_keep_completed_direct3d_results_per_instance(bool runtimePresent)
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D, DelayMs = 100 });
+        vm.SetMinimized(true);
+        AddGame(12, window: null);
+        var ready = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        var missing = new ModuleScanResult(ProcessAccessState.Accessible, [], null);
+        if (!runtimePresent)
+        {
+            _scanner.ResultsByProcess[12] = ready;
+            await vm.RefreshIfIdleAsync();
+        }
+
+        AddGame(13, window: null);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = gate.Task;
+        _scanner.HoldProcessId = 13;
+        _scanner.ResultsByProcess[12] = runtimePresent ? ready : missing;
+        _scanner.ResultsByProcess[13] = missing;
+        Task batch = vm.RefreshIfIdleAsync();
+        Assert.False(batch.IsCompleted);
+        Assert.Empty(_injector.Calls);
+
+        // A new enumeration supplies different row objects. Even if the runtime
+        // has returned by preflight, a confirmed unload must restart the delay.
+        _processes.Processes.Clear();
+        AddGame(12, window: null);
+        AddGame(13, window: null);
+        _scanner.ResultsByProcess[12] = ready;
+        if (!runtimePresent)
+            await Task.Delay(150); // The original delay expires while the second scan is held.
+        await vm.RefreshIfIdleAsync();
+        gate.SetResult();
+        await batch;
+        await Task.Delay(150);
+        await vm.RefreshIfIdleAsync();
+        if (!runtimePresent)
+        {
+            Assert.Empty(_injector.Calls);
+            await Task.Delay(150);
+            await vm.RefreshIfIdleAsync();
+        }
+
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+    }
+
     [Fact]
     public async Task Pending_minimized_inventory_cannot_create_a_ledger_entry_on_restore()
     {
