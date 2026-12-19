@@ -100,6 +100,266 @@ public class ProfileManagementTests
     }
 
     [Theory]
+    [InlineData(WatchTrigger.OnLaunch, true)]
+    [InlineData(WatchTrigger.WaitForWindow, false)]
+    public async Task Slow_monitor_does_not_block_another_launch(WatchTrigger trigger, bool sameTick)
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = trigger });
+        vm.SetMinimized(true);
+        AddGame(12);
+        await vm.RefreshIfIdleAsync();
+        Assert.Single(_injector.Calls);
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = gate.Task;
+        _scanner.HoldProcessId = 12;
+        if (sameTick)
+            AddGame(13);
+        Task monitoring = vm.RefreshIfIdleAsync();
+        if (!sameTick)
+        {
+            Assert.False(monitoring.IsCompleted);
+            AddGame(13);
+            await vm.RefreshIfIdleAsync();
+        }
+
+        Assert.Equal([12, 13], _injector.Calls.Select(call => call.ProcessId));
+        gate.SetResult();
+        await monitoring;
+    }
+
+    [Fact]
+    public async Task Restore_preserves_direct3d_delay_while_fresh_scan_is_pending()
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D, DelayMs = 100 });
+        vm.SetMinimized(true);
+        AddGame(12, window: null);
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_injector.Calls);
+        await Task.Delay(150);
+
+        // A full enumeration supplies a new row without the minimized graphics value.
+        _processes.Processes.Clear();
+        AddGame(12, window: null);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = gate.Task;
+        _scanner.HoldNextOnly = true;
+        vm.SetMinimized(false);
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+        gate.SetResult();
+    }
+
+    [Fact]
+    public async Task Direct3d_unload_during_delay_requires_fresh_readiness_before_retry()
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D, DelayMs = 100 });
+        vm.SetMinimized(true);
+        AddGame(12, window: null);
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        await vm.RefreshIfIdleAsync();
+        await Task.Delay(150);
+
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], null);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = gate.Task;
+        _scanner.HoldNextOnly = true;
+        Task pending = vm.RefreshIfIdleAsync();
+        gate.SetResult();
+        await pending;
+        Assert.Empty(_injector.Calls);
+
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_injector.Calls);
+        await Task.Delay(150);
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Overlapping_ticks_keep_completed_direct3d_results_per_instance(bool runtimePresent)
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D, DelayMs = 100 });
+        vm.SetMinimized(true);
+        AddGame(12, window: null);
+        var ready = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        var missing = new ModuleScanResult(ProcessAccessState.Accessible, [], null);
+        if (!runtimePresent)
+        {
+            _scanner.ResultsByProcess[12] = ready;
+            await vm.RefreshIfIdleAsync();
+        }
+
+        AddGame(13, window: null);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = gate.Task;
+        _scanner.HoldProcessId = 13;
+        _scanner.ResultsByProcess[12] = runtimePresent ? ready : missing;
+        _scanner.ResultsByProcess[13] = missing;
+        Task batch = vm.RefreshIfIdleAsync();
+        Assert.False(batch.IsCompleted);
+        Assert.Empty(_injector.Calls);
+
+        // A new enumeration supplies different row objects. Even if the runtime
+        // has returned by preflight, a confirmed unload must restart the delay.
+        _processes.Processes.Clear();
+        AddGame(12, window: null);
+        AddGame(13, window: null);
+        _scanner.ResultsByProcess[12] = ready;
+        if (!runtimePresent)
+            await Task.Delay(150); // The original delay expires while the second scan is held.
+        await vm.RefreshIfIdleAsync();
+        gate.SetResult();
+        await batch;
+        await Task.Delay(150);
+        await vm.RefreshIfIdleAsync();
+        if (!runtimePresent)
+        {
+            Assert.Empty(_injector.Calls);
+            await Task.Delay(150);
+            await vm.RefreshIfIdleAsync();
+        }
+
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unload_while_final_scan_is_pending_invalidates_elapsed_delay(bool restore)
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D, DelayMs = 100 });
+        vm.SetMinimized(true);
+        AddGame(12, window: null);
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        await vm.RefreshIfIdleAsync();
+        await Task.Delay(150);
+
+        var batch = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var final = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.ScheduledScans.Enqueue(batch.Task);
+        _scanner.ScheduledScans.Enqueue(final.Task);
+        var second = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (restore)
+        {
+            AddGame(13, window: null);
+            _scanner.ScheduledScans.Enqueue(second.Task);
+            vm.SetMinimized(false);
+        }
+        Task poll = vm.RefreshIfIdleAsync();
+        Assert.True(vm.IsOperationRunning);
+        if (restore)
+            Assert.Equal("D3D11", vm.CurrentProcesses.Single(p => p.Id == 12).GraphicsApi);
+        batch.SetResult(new ModuleScanResult(ProcessAccessState.Accessible, [], null));
+        await poll;
+        if (restore)
+            await WaitUntilAsync(() => _scanner.ScheduledScans.Count == 0);
+        final.SetResult(_scanner.Result);
+        await WaitUntilAsync(() => !vm.IsOperationRunning);
+        Assert.Empty(_injector.Calls);
+        if (restore)
+        {
+            // The first result must invalidate the delay before the batch publishes.
+            _scanner.ResultsByProcess[13] = new ModuleScanResult(ProcessAccessState.Accessible, [], "Vulkan");
+            second.SetResult(_scanner.ResultsByProcess[13]);
+            await WaitUntilAsync(() => vm.CurrentProcesses.Single(p => p.Id == 13).GraphicsApi == "Vulkan");
+        }
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_injector.Calls);
+        await Task.Delay(150);
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Adopting_or_refusing_one_launch_preserves_another_instances_monitor(bool adopt)
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D });
+        vm.SetMinimized(true);
+        AddGame(12, window: null);
+        var ready = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        var missing = new ModuleScanResult(ProcessAccessState.Accessible, [], null);
+        _scanner.Result = ready;
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+
+        AddGame(13, window: null);
+        _processes.Processes.Reverse();
+        var monitor = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.ScheduledScans.Enqueue(Task.FromResult(ready)); // 13 is ready
+        _scanner.ScheduledScans.Enqueue(monitor.Task); // 12 is already managed
+        var loaded = new ModuleScanResult(ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("HydraHook-FPS.dll", Dll, 0x1000, 4096)], "D3D11");
+        _scanner.ScheduledScans.Enqueue(Task.FromResult(adopt ? loaded : missing));
+        Task poll = vm.RefreshIfIdleAsync();
+        Assert.Empty(_scanner.ScheduledScans);
+        monitor.SetResult(ready);
+        await poll;
+        _scanner.Calls.Clear();
+        _scanner.Result = missing;
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(13, Assert.Single(_scanner.Calls).ProcessId); // 12's completed scan is throttled
+        Assert.Single(_injector.Calls);
+    }
+
+    [Fact]
+    public async Task Pending_minimized_inventory_cannot_create_a_ledger_entry_on_restore()
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D });
+        vm.SetMinimized(true);
+        AddGame(12);
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("HydraHook-FPS.dll", Dll, 0x1000, 4096)], null);
+        await vm.RefreshIfIdleAsync();
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = gate.Task;
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], null);
+        vm.SetMinimized(false);
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_ledger.Current.Entries);
+        vm.CancelPendingWork();
+        gate.SetResult();
+    }
+
+    [Fact]
+    public async Task Adopted_dll_is_monitored_immediately_after_minimized_launch()
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D });
+        vm.SetMinimized(true);
+        AddGame(12);
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("HydraHook-FPS.dll", Dll, 0x1000, 4096)], "D3D11");
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_injector.Calls);
+        _scanner.Calls.Clear();
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_scanner.Calls).ProcessId);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Recovery_discards_minimized_observations_before_restore(bool finishScanAfterRecovery)

@@ -168,7 +168,8 @@ public static class WatchPolicy
     ///     Drops exited instances and returns the first new instance whose trigger and delay are satisfied.
     ///     The caller records that instance in <see cref="WatchSessionState.HandledInstances"/> before injecting.
     /// </summary>
-    public static ProcessInfo? EvaluateTick(IReadOnlyList<ProcessInfo> processes, WatchSessionState session, long nowTicks)
+    public static ProcessInfo? EvaluateTick(IReadOnlyList<ProcessInfo> processes, WatchSessionState session, long nowTicks,
+        bool inspectionPending = false)
     {
         session.HandledInstances.RemoveWhere(key => !IsStillRunning(key, processes));
         List<ProcessInstanceKey> staleReady = [];
@@ -200,7 +201,11 @@ public static class WatchPolicy
                 continue;
             }
 
-            if (!TriggerIsMet(process, session.Config.Trigger))
+            // A new row has no graphics value until inspection completes. Keep
+            // an existing delay across that gap, never start one from missing data.
+            bool awaitingConfirmation = inspectionPending && session.Config.Trigger == WatchTrigger.WaitForDirect3D
+                && session.ReadySinceTicks.ContainsKey(key);
+            if (!awaitingConfirmation && !TriggerIsMet(process, session.Config.Trigger))
             {
                 session.ReadySinceTicks.Remove(key);
                 continue;
@@ -489,14 +494,13 @@ public static class WatchPolicy
         return trigger switch
         {
             WatchTrigger.OnLaunch => true,
-            WatchTrigger.WaitForDirect3D => HasDirect3DRuntime(process),
+            WatchTrigger.WaitForDirect3D => HasDirect3DRuntime(process.GraphicsApi),
             _ => process.HasWindow
         };
     }
 
-    private static bool HasDirect3DRuntime(ProcessInfo process)
+    internal static bool HasDirect3DRuntime(string? api)
     {
-        string? api = process.GraphicsApi;
         if (string.IsNullOrEmpty(api))
         {
             return false;

@@ -40,6 +40,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _refreshInFlight;
     private bool _minimized;
     private CancellationTokenSource? _watchPoll;
+    private CancellationTokenSource? _watchScan;
+    private IReadOnlyList<ProcessInfo> _watchCandidates = [];
+    private readonly Dictionary<ProcessInstanceKey, string?> _batchGraphics = [];
     private int? _selectedProcessId;
     private long? _selectedProcessCreationTime;
     private string? _selectedExePath;
@@ -285,7 +288,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void CancelPendingWork()
     {
         _refreshCts?.Cancel();
-        _watchPoll?.Cancel();
+        CancelWatchPoll();
         _verificationPending = false;
         _scanCts?.Cancel();
     }
@@ -352,13 +355,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         else
         {
-            _watchPoll?.Cancel();
+            CancelWatchPoll();
             // The window requests a new snapshot on restore only for automatic refresh or a watch.
             if (_verificationPending && !IsAutoRefreshEnabled && !IsWatchArmed)
             {
                 StartModuleScan(forceAll: true, forceKey: null);
             }
         }
+    }
+
+    private void CancelWatchPoll()
+    {
+        _watchPoll?.Cancel();
+        _watchScan?.Cancel();
+        _batchGraphics.Clear();
+        _watchCandidates = [];
     }
 
     private async Task PollWatchAsync()
@@ -385,31 +396,34 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 }
             }
 
-            var pending = WatchPolicy.FindScanTargetsForWatch(candidates, session);
-            foreach (ProcessInfo process in candidates)
+            // The timer can enumerate again while a previous module scan is awaiting
+            // another process. Keep a single scan batch and evaluate only the latest rows.
+            _watchCandidates = candidates;
+            if (_watchScan is not null)
             {
-                var key = process.InstanceKey;
-                bool managed = session.ManagedInstances.ContainsKey(key);
-                if (!pending.Contains(process) && !(managed &&
-                    (!_lastScanTicks.TryGetValue(key, out long last) ||
-                     Environment.TickCount64 - last >= ModuleInspectionPolicy.MonitorThrottleTicks)))
+                // Enumeration replaces rows even when an earlier scan in this batch
+                // already established readiness for the same PID and creation time.
+                foreach (var row in candidates)
                 {
-                    continue;
+                    if (_batchGraphics.TryGetValue(row.InstanceKey, out var graphics))
+                        row.GraphicsApi = graphics;
                 }
 
-                long started = Environment.TickCount64;
-                var scan = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime, poll.Token);
-                poll.Token.ThrowIfCancellationRequested();
-                if (managed)
-                {
-                    _scans[key] = scan with { ObservedTicks = started };
-                    _lastScanTicks[key] = Environment.TickCount64;
-                }
-
-                process.GraphicsApi = scan.AccessState == ProcessAccessState.Accessible ? scan.GraphicsApi : null;
+                ConsiderAutoInject(candidates, inspectionPending: true);
+                return;
             }
 
-            ConsiderAutoInject(candidates);
+            _watchPoll = null;
+            _watchScan = poll;
+            Task inspection = ScanWatchCandidatesAsync(candidates, session, poll.Token);
+            if (!inspection.IsCompleted)
+            {
+                ConsiderAutoInject(candidates, inspectionPending: true);
+            }
+
+            await inspection;
+            poll.Token.ThrowIfCancellationRequested();
+            ConsiderAutoInject(_watchCandidates);
         }
         catch (OperationCanceledException) when (poll.IsCancellationRequested)
         {
@@ -421,7 +435,55 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         finally
         {
-            _watchPoll = null;
+            if (_watchPoll == poll)
+                _watchPoll = null;
+            if (_watchScan == poll)
+            {
+                _batchGraphics.Clear();
+                _watchScan = null;
+            }
+        }
+    }
+
+    private async Task ScanWatchCandidatesAsync(IReadOnlyList<ProcessInfo> candidates, WatchSessionState session,
+        CancellationToken token)
+    {
+        var pending = WatchPolicy.FindScanTargetsForWatch(candidates, session);
+        foreach (ProcessInfo process in candidates)
+        {
+            var key = process.InstanceKey;
+            bool managed = session.ManagedInstances.ContainsKey(key);
+            if (!pending.Contains(process) && !(managed &&
+                (!_lastScanTicks.TryGetValue(key, out long last) ||
+                 Environment.TickCount64 - last >= ModuleInspectionPolicy.MonitorThrottleTicks)))
+            {
+                continue;
+            }
+
+            long started = Environment.TickCount64;
+            var scan = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime, token);
+            token.ThrowIfCancellationRequested();
+            var current = _watchCandidates.FirstOrDefault(row => row.InstanceKey == key);
+            // A newer operation can supersede this row while its scan is outstanding.
+            if (current is null || _batchGraphics.ContainsKey(key))
+            {
+                continue;
+            }
+
+            // Pending launches retain only their delay in WatchSessionState. Their
+            // module inventories must never be used to reconcile the ledger.
+            if (managed)
+            {
+                _scans[key] = scan with { ObservedTicks = started };
+                _lastScanTicks[key] = Environment.TickCount64;
+            }
+
+            current.GraphicsApi = scan.AccessState == ProcessAccessState.Accessible ? scan.GraphicsApi : null;
+            if (pending.Contains(process))
+            {
+                _batchGraphics[key] = current.GraphicsApi;
+                ResetDelayOnUnload(session, key, scan);
+            }
         }
     }
 
@@ -611,7 +673,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void StopWatch()
     {
-        _watchPoll?.Cancel();
+        CancelWatchPoll();
         _armVersion++;
         _pendingArm = null;
         _watchSession = null;
@@ -837,7 +899,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private async Task RunRefreshAsync(bool userInitiated)
     {
-        _watchPoll?.Cancel();
+        CancelWatchPoll();
         CancellationTokenSource refreshCts;
         if (userInitiated)
         {
@@ -887,7 +949,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ApplyLedgerAndMarks();
             PublishView(sameSnapshot: false);
             StartModuleScan(forceAll: userInitiated, forceKey: null);
-            ConsiderAutoInject();
+            ConsiderAutoInject(inspectionPending: _scanInFlight);
             if (version == _refreshVersion)
             {
                 TryCompletePendingArm();
@@ -1463,13 +1525,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return count;
     }
 
+    private static void ResetDelayOnUnload(WatchSessionState? session, ProcessInstanceKey key, ModuleScanResult scan)
+    {
+        // Invalidate the reservation on observation, even while a final check is in flight.
+        if (session?.Config.Trigger == WatchTrigger.WaitForDirect3D &&
+            scan.AccessState == ProcessAccessState.Accessible && !WatchPolicy.HasDirect3DRuntime(scan.GraphicsApi))
+        {
+            session.ReadySinceTicks.Remove(key);
+        }
+    }
+
     private void InvalidateModuleObservation(ProcessInstanceKey key)
     {
-        // A minimized scan started during recovery may finish after the ledger update.
-        // Cancel its publication as well as discarding any already published result.
-        _watchPoll?.Cancel();
         _scans.Remove(key);
         _lastScanTicks.Remove(key);
+        // Supersede only this instance's outstanding result. Other processes still
+        // need their observations for recovery when the batch completes.
+        if (_watchScan is not null)
+        {
+            _batchGraphics[key] = null;
+            if (_watchCandidates.FirstOrDefault(row => row.InstanceKey == key) is { } current)
+                current.GraphicsApi = null;
+        }
     }
 
     private void RememberInjection(ProcessInfo selected, IReadOnlyList<string> dlls, bool eject)
@@ -1577,11 +1654,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             List<(ProcessInstanceKey Key, ModuleScanResult Result)> results = [];
+            var session = _watchSession;
             foreach (ProcessInfo process in targets)
             {
                 token.ThrowIfCancellationRequested();
                 long started = Environment.TickCount64;
                 ModuleScanResult result = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime, token);
+                if (token.IsCancellationRequested || version != _scanVersion)
+                    return;
+
+                // Another target may block publication while the final check completes.
+                if (ReferenceEquals(session, _watchSession))
+                    ResetDelayOnUnload(session, process.InstanceKey, result);
                 results.Add((process.InstanceKey, result with { ObservedTicks = started }));
             }
 
@@ -1866,7 +1950,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return $"Watching {name} {when}{delay}.";
     }
 
-    private void ConsiderAutoInject(IReadOnlyList<ProcessInfo>? candidates = null)
+    private void ConsiderAutoInject(IReadOnlyList<ProcessInfo>? candidates = null, bool inspectionPending = false)
     {
         WatchSessionState? session = _watchSession;
         if (session is null || IsOperationRunning)
@@ -1874,10 +1958,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        ProcessInfo? ready = WatchPolicy.EvaluateTick(candidates ?? _processes, session, Environment.TickCount64);
+        ProcessInfo? ready = WatchPolicy.EvaluateTick(candidates ?? _processes, session, Environment.TickCount64, inspectionPending);
         if (ready is null)
         {
-            ConsiderRecovery(candidates ?? _processes);
+            if (!inspectionPending)
+                ConsiderRecovery(candidates ?? _processes);
             return;
         }
 
@@ -2134,9 +2219,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        var key = process.InstanceKey;
+        long? reservedSince = session is not null && session.ReadySinceTicks.TryGetValue(key, out long since)
+            ? since : null;
         ModuleScanResult scan = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime);
         if (automatic && session is not null && !ReferenceEquals(_watchSession, session))
         {
+            return;
+        }
+
+        // A concurrent scan can invalidate the original delay even if Direct3D
+        // has returned by the time this final check completes.
+        if (automatic && session?.Config.Trigger == WatchTrigger.WaitForDirect3D &&
+            (reservedSince is null || !session.ReadySinceTicks.TryGetValue(key, out long currentSince) ||
+             currentSince != reservedSince || scan.AccessState != ProcessAccessState.Accessible ||
+             !WatchPolicy.HasDirect3DRuntime(scan.GraphicsApi)))
+        {
+            session.HandledInstances.Remove(key);
+            session.ReadySinceTicks.Remove(key);
+            process.GraphicsApi = null;
+            InvalidateModuleObservation(key);
             return;
         }
 
@@ -2266,6 +2368,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (session is not null && managed.Count > 0)
         {
             session.HandledInstances.Add(process.InstanceKey);
+            if (already.Count > 0)
+            {
+                InvalidateModuleObservation(process.InstanceKey);
+            }
+
             WatchPolicy.RememberManagedInjection(session, process, managed);
         }
 
