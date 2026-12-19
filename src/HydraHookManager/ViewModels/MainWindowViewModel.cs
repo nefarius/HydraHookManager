@@ -49,6 +49,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private CancellationTokenSource? _scanCts;
     private int _scanVersion;
     private bool _scanInFlight;
+    private bool _verificationPending;
     private bool _hasProcessSnapshot;
     private bool _suppressProfileApply;
     private int _armVersion;
@@ -284,6 +285,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void CancelPendingWork()
     {
         _refreshCts?.Cancel();
+        _watchPoll?.Cancel();
+        _verificationPending = false;
         _scanCts?.Cancel();
     }
 
@@ -338,6 +341,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         else
         {
             _watchPoll?.Cancel();
+            // The window requests a new snapshot on restore only for automatic refresh or a watch.
+            if (_verificationPending && !IsAutoRefreshEnabled && !IsWatchArmed)
+            {
+                StartModuleScan(forceAll: true, forceKey: null);
+            }
         }
     }
 
@@ -1487,17 +1495,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void StartModuleScan(bool forceAll, ProcessInstanceKey? forceKey)
     {
+        bool forced = forceAll || forceKey is not null;
         if (_minimized)
         {
+            _verificationPending |= forced;
             return;
         }
 
-        bool forced = forceAll || forceKey is not null;
-        if (!forced && _scanInFlight)
+        if (!forced && _scanInFlight && _scanCts is { IsCancellationRequested: false })
         {
             return;
         }
 
+        // Preserve forced verification until a scan actually publishes its results.
+        forceAll |= _verificationPending;
+        _verificationPending |= forced;
         _scanCts?.Cancel();
         CancellationTokenSource scanCts = new();
         _scanCts = scanCts;
@@ -1566,6 +1578,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 return;
             }
 
+            _verificationPending = false;
             ApplyScanResults(results);
         }
         catch (OperationCanceledException)

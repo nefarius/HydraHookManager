@@ -139,9 +139,10 @@ public class ProfileManagementTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Restore_or_disarm_cancels_pending_poll(bool restore)
+    [InlineData("restore")]
+    [InlineData("disarm")]
+    [InlineData("close")]
+    public async Task Restore_disarm_or_close_cancels_pending_poll(string action)
     {
         var vm = await MinimizedWatchAsync();
         AddGame(20);
@@ -150,13 +151,43 @@ public class ProfileManagementTests
         Task pending = vm.RefreshIfIdleAsync();
         await vm.RefreshIfIdleAsync();
         Assert.Equal(1, _processes.WatchCalls);
-        if (restore)
+        if (action == "close")
+            vm.CancelPendingWork();
+        else if (action == "restore")
             vm.SetMinimized(false);
         else
             vm.DisarmWatch();
         gate.SetResult();
         await pending;
         Assert.Empty(_injector.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restore_retries_manual_verification_with_auto_refresh_off(bool scanStarted)
+    {
+        var vm = CreateViewModel();
+        vm.IsAutoRefreshEnabled = false;
+        AddGame(31);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (scanStarted)
+            _scanner.Hold = gate.Task;
+        else
+            _processes.Hold = gate.Task;
+
+        Task refresh = vm.RefreshAsync();
+        Assert.Equal(scanStarted, _scanner.Calls.Count > 0);
+        vm.SetMinimized(true);
+        gate.SetResult();
+        await refresh;
+        _scanner.Hold = null;
+        _scanner.Calls.Clear();
+        vm.SetMinimized(false);
+        Assert.Equal(31, Assert.Single(_scanner.Calls).ProcessId);
+        vm.SetMinimized(true);
+        vm.SetMinimized(false);
+        Assert.Single(_scanner.Calls);
     }
 
     [Fact]
