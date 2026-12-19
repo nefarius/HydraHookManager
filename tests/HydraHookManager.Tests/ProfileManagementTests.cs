@@ -674,6 +674,27 @@ public class ProfileManagementTests
     }
 
     [Fact]
+    public async Task Failed_delete_retains_row_and_withdraws_both_saved_grants()
+    {
+        var vm = CreateViewModel();
+        vm.CreateProfile("G1");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        vm.SelectedProfileRememberAutoLoad = true;
+        vm.SelectedProfileFollowSignedDemos = true;
+        await vm.RestoreRememberedWatchAsync();
+        _settings.SaveSucceeds = false;
+        vm.DeleteSelectedProfile();
+        Assert.False(vm.IsWatchArmed);
+        Assert.Equal("G1", vm.ActiveProfileName);
+        Assert.Equal("G1", Assert.Single(vm.Settings.Profiles).Name);
+        Assert.False(vm.SelectedProfileRememberAutoLoad);
+        Assert.False(vm.SelectedProfileFollowSignedDemos);
+        Assert.Contains(("G1", true), _settings.Revocations);
+        Assert.Contains(("G1", false), _settings.Revocations);
+    }
+
+    [Fact]
     public async Task Failed_rename_keeps_saved_watch_identity_even_after_unchecking_remember()
     {
         var vm = CreateViewModel();

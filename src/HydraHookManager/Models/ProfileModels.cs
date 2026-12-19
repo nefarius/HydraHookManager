@@ -31,6 +31,9 @@ public sealed class WatchConfig
 /// </summary>
 public sealed class InjectionProfile
 {
+    /// <summary>Local identity preserved across renames and signed updates. Portable copies get a new ID.</summary>
+    public string? ProfileId { get; set; }
+
     public string Name { get; set; } = "";
 
     public List<DllEntrySetting> Dlls { get; set; } = [];

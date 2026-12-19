@@ -147,7 +147,7 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    // Edits append profiles or replace entire DLL lists. Keep the original objects
+    // Edits change membership or replace entire DLL lists. Keep the original objects
     // for the bound editor and defer all UI and watch changes until commit.
     private bool SaveProfileChanges(Action edit)
     {
@@ -161,9 +161,10 @@ public sealed partial class MainWindowViewModel
 
         (Settings.DemoToolsPath, Settings.DismissedDemoToolsPrompt, Settings.DemoToolsDigest,
             Settings.CachedDemoDirectory, Settings.CachedDemoFiles, Settings.ActiveProfileName) = previous;
-        Settings.Profiles.RemoveRange(original.Length, Settings.Profiles.Count - original.Length);
+        Settings.Profiles.Clear();
         foreach (var (profile, dlls) in original)
         {
+            Settings.Profiles.Add(profile);
             profile.Dlls = dlls;
         }
 
@@ -515,12 +516,30 @@ public sealed partial class MainWindowViewModel
             StopWatch();
         }
 
-        Settings.Profiles.Remove(item.Profile);
+        var profile = item.Profile;
+        if (!SaveProfileChanges(() =>
+            {
+                Settings.Profiles.Remove(profile);
+                Settings.ActiveProfileName = Settings.Profiles.FirstOrDefault()?.Name;
+            }))
+        {
+            // Keep the row for retry. A stale window may still withdraw its own
+            // grants without deleting another window's newer profile edits.
+            if (profile.RememberAutoLoad && _settingsService.RevokeConsent(profile.Name))
+                ClearRememberedAutoLoad(profile);
+            if (profile.FollowSignedDemos && _settingsService.RevokeConsent(profile.Name, followDemos: true))
+            {
+                profile.FollowSignedDemos = false;
+                OnPropertyChanged(nameof(SelectedProfileFollowSignedDemos));
+            }
+
+            return;
+        }
+
         ProfileItems.Remove(item);
         OnPropertyChanged(nameof(HasProfiles));
         OnPropertyChanged(nameof(ProfileNames));
         SelectProfileByName(ProfileItems.FirstOrDefault()?.Name);
-        SaveSettings();
     }
 
     public void SaveManualDllsAsProfile(string? name)

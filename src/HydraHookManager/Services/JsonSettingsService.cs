@@ -59,6 +59,36 @@ public sealed class JsonSettingsService : ISettingsService
             : new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
     }
 
+    private static bool SameWatch(InjectionProfile original, InjectionProfile saved, AppSettings? adoption = null)
+    {
+        if (original.ProfileId is null || original.ProfileId != saved.ProfileId ||
+            original.Watch?.Target != saved.Watch?.Target || original.Watch?.Trigger != saved.Watch?.Trigger ||
+            original.Watch?.DelayMs != saved.Watch?.DelayMs || original.Dlls.Count != saved.Dlls.Count)
+        {
+            return false;
+        }
+
+        foreach (var (before, after) in original.Dlls.Zip(saved.Dlls))
+        {
+            if (before.IsChecked != after.IsChecked)
+                return false;
+            if (before.Path == after.Path)
+                continue;
+
+            // Revocation alone can follow an adopted demo. Startup always requires exact paths.
+            string file = Path.GetFileName(before.Path);
+            if (!original.FollowSignedDemos || adoption?.CachedDemoDirectory is not string directory ||
+                !DemoToolsService.Tools.Values.Contains(file, StringComparer.OrdinalIgnoreCase) ||
+                adoption.CachedDemoFiles?.Contains(file, StringComparer.OrdinalIgnoreCase) != true ||
+                !string.Equals(after.Path, Path.Combine(directory, file), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public bool TryQueueRemembered(InjectionProfile expected, Action queue)
     {
         lock (_saveLock)
@@ -68,8 +98,7 @@ public sealed class JsonSettingsService : ISettingsService
                 using FileStream lease = AcquireLease();
                 using FileStream guard = GuardLegacyStaging();
                 var saved = new JsonSettingsService(_path, _logger).Current.Profiles.FirstOrDefault(p => p.RememberAutoLoad);
-                if (saved is null || !expected.RememberAutoLoad ||
-                    JsonSerializer.Serialize(saved, Options) != JsonSerializer.Serialize(expected, Options))
+                if (saved is null || !expected.RememberAutoLoad || !SameWatch(expected, saved))
                 {
                     return false;
                 }
@@ -114,21 +143,18 @@ public sealed class JsonSettingsService : ISettingsService
         for (int attempt = 0; attempt < 3; attempt++)
         {
             var latest = new JsonSettingsService(_path, _logger);
-            var profile = latest.Current.Profiles.FirstOrDefault(p =>
-                string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (latest._snapshot is null)
+            var profile = latest.Current.Profiles.FirstOrDefault(p => p.ProfileId == original.ProfileId);
+            if (latest._snapshot is null || profile is null)
             {
                 return false;
             }
 
-            if (profile is null || !(followDemos ? profile.FollowSignedDemos : profile.RememberAutoLoad))
+            if (!(followDemos ? profile.FollowSignedDemos : profile.RememberAutoLoad))
             {
                 return true;
             }
 
-            // A name can be reused. Do not revoke a replacement profile's grant.
-            if (JsonSerializer.Serialize(original.Watch, Options) != JsonSerializer.Serialize(profile.Watch, Options)
-                || JsonSerializer.Serialize(original.Dlls, Options) != JsonSerializer.Serialize(profile.Dlls, Options))
+            if (!SameWatch(original, profile, latest.Current))
             {
                 return false;
             }
@@ -171,6 +197,11 @@ public sealed class JsonSettingsService : ISettingsService
                 }
 
                 beforeWrite?.Invoke();
+                foreach (var profile in Current.Profiles)
+                {
+                    profile.ProfileId ??= Guid.NewGuid().ToString("N");
+                }
+
                 if (Current.Dlls is not null)
                 {
                     Current.DllPaths = Current.Dlls
@@ -262,6 +293,16 @@ public sealed class JsonSettingsService : ISettingsService
             {
                 settings.ActiveProfileName = migrated.Name;
             }
+        }
+
+        // Two windows opening the same pre-ID settings must agree before the
+        // first save. Names are unique after normalization and migration.
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        foreach (var profile in settings.Profiles)
+        {
+            profile.ProfileId ??= "legacy:" + profile.Name;
+            if (!ids.Add(profile.ProfileId))
+                throw new JsonException("Duplicate profile identity.");
         }
 
         return settings;
