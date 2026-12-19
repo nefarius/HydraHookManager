@@ -14,6 +14,7 @@ public sealed class JsonSettingsService : ISettingsService
     private readonly ILogger<JsonSettingsService>? _logger;
     private readonly Lazy<AppSettings> _current;
     private readonly object _saveLock = new();
+    private byte[]? _snapshot;
 
     public JsonSettingsService(ILogger<JsonSettingsService>? logger = null)
         : this(AppPaths.SettingsFile, logger)
@@ -29,7 +30,7 @@ public sealed class JsonSettingsService : ISettingsService
 
     public AppSettings Current => _current.Value;
 
-    public bool Save()
+    public bool Save(Action? beforeWrite = null)
     {
         lock (_saveLock)
         {
@@ -42,6 +43,18 @@ public sealed class JsonSettingsService : ISettingsService
                     Directory.CreateDirectory(directory);
                 }
 
+                // Serialize writers across Manager instances and reject stale grants.
+                // Keep the lock across the consent check, path changes and atomic replace.
+                _ = Current;
+                using FileStream lease = File.Open(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                if (File.Exists(_path) != (_snapshot is not null) ||
+                    (_snapshot is not null && !File.ReadAllBytes(_path).AsSpan().SequenceEqual(_snapshot)))
+                {
+                    _logger?.LogWarning("Settings changed in another instance. Reopen Manager before saving.");
+                    return false;
+                }
+
+                beforeWrite?.Invoke();
                 if (Current.Dlls is not null)
                 {
                     Current.DllPaths = Current.Dlls
@@ -50,12 +63,10 @@ public sealed class JsonSettingsService : ISettingsService
                         .ToList();
                 }
 
-                using (FileStream stream = File.Create(temp))
-                {
-                    JsonSerializer.Serialize(stream, Current, Options);
-                }
-
+                byte[] next = JsonSerializer.SerializeToUtf8Bytes(Current, Options);
+                File.WriteAllBytes(temp, next);
                 File.Move(temp, _path, overwrite: true);
+                _snapshot = next;
                 return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -76,6 +87,7 @@ public sealed class JsonSettingsService : ISettingsService
             }
 
             byte[] json = File.ReadAllBytes(_path);
+            _snapshot = json;
             ReadOnlyMemory<byte> content = StripUtf8Bom(json);
             using JsonDocument document = JsonDocument.Parse(content);
             AppSettings settings = JsonSerializer.Deserialize<AppSettings>(content.Span, Options) ?? new AppSettings();

@@ -266,6 +266,23 @@ public sealed class JsonSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public void Concurrent_revocation_blocks_a_stale_update_and_later_saves()
+    {
+        JsonSettingsService first = new(SettingsPath);
+        first.Current.Profiles.Add(new InjectionProfile { Name = "G1", FollowSignedDemos = true });
+        Assert.True(first.Save());
+        JsonSettingsService stale = new(SettingsPath);
+        Assert.True(stale.Current.Profiles.Single().FollowSignedDemos);
+        first.Current.Profiles.Single().FollowSignedDemos = false;
+        Assert.True(first.Save());
+        bool applied = false;
+        Assert.False(stale.Save(() => applied = true));
+        Assert.False(applied);
+        Assert.False(stale.Save());
+        Assert.False(new JsonSettingsService(SettingsPath).Current.Profiles.Single().FollowSignedDemos);
+    }
+
+    [Fact]
     public void Save_overwrites_an_existing_file()
     {
         JsonSettingsService service = new(SettingsPath);

@@ -199,8 +199,9 @@ internal sealed class FakeSettingsService : ISettingsService
 
     public bool SaveSucceeds { get; set; } = true;
 
-    public bool Save()
+    public bool Save(Action? beforeWrite = null)
     {
+        beforeWrite?.Invoke();
         SaveCount++;
         return SaveSucceeds;
     }

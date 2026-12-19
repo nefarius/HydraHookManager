@@ -80,16 +80,78 @@ public sealed partial class MainWindowViewModel
 
     internal bool HasFollowedDemos => Settings.Profiles.SelectMany(FollowedDemos).Any();
 
-    internal bool NeedsDemoDownload(string digest) =>
-        Settings.DemoToolsDigest != digest || Settings.DemoToolsPath is not string directory ||
-        Settings.Profiles.SelectMany(FollowedDemos).Any(entry =>
-            !ModuleInspectionPolicy.SameModulePath(entry.Path, Path.Combine(directory, Path.GetFileName(entry.Path))) ||
-            !File.Exists(entry.Path));
+    internal bool NeedsDemoDownload(string digest)
+    {
+        if (Settings.DemoToolsDigest != digest || Settings.CachedDemoDirectory is not string directory ||
+            Settings.CachedDemoFiles is not { } available || !Directory.Exists(directory))
+        {
+            return true;
+        }
 
-    internal void RegisterDemoTools(string directory, string? digest = null)
+        foreach (InjectionProfile profile in Settings.Profiles.Where(p => p.FollowSignedDemos))
+        {
+            var entries = FollowedDemos(profile).ToList();
+            var names = entries.Select(entry => Path.GetFileName(entry.Path)).ToList();
+            // The same archive cannot resolve a duplicate or supply an absent optional tool.
+            if (names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Count ||
+                !names.All(name => available.Contains(name, StringComparer.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (entries.Any(entry => !File.Exists(entry.Path) || !ModuleInspectionPolicy.SameModulePath(
+                    entry.Path, Path.Combine(directory, Path.GetFileName(entry.Path)))))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal async Task RefreshDemosAndRestoreWatchAsync(Func<Task> refresh)
+    {
+        int initialVersion = _armVersion;
+        await refresh();
+        if (initialVersion == _armVersion && _pendingArm is null && _watchSession is null)
+        {
+            await RestoreRememberedWatchAsync();
+        }
+    }
+
+    internal void RegisterDemoTools(string directory, string? digest = null, bool automatic = false)
+    {
+        if (automatic)
+        {
+            if (!HasFollowedDemos)
+            {
+                return;
+            }
+
+            if (!_settingsService.Save(() => ApplyFollowedDemos(directory, digest, automatic: true)))
+            {
+                _notifications.Show("Demo tools", "Settings changed or could not be saved. Reopen Manager to refresh.",
+                    NotificationSeverity.Warning);
+                return;
+            }
+        }
+        else
+        {
+            RegisterManualDownload(directory);
+            ApplyFollowedDemos(directory, digest, automatic: false);
+            SaveSettings();
+        }
+
+        bool hasLocksmith = File.Exists(Path.Combine(directory, DemoToolsService.Tools["locksmith"]));
+        _notifications.Show("Demo tools", hasLocksmith
+            ? "Installed the demo tools, including Locksmith."
+            : "Installed the demo tools. This HydraHook release does not include Locksmith yet.",
+            NotificationSeverity.Success);
+    }
+
+    private void RegisterManualDownload(string directory)
     {
         string? previousDirectory = Settings.DemoToolsPath;
-        Settings.DemoToolsDigest = digest;
         Settings.DemoToolsPath = directory;
         Settings.DismissedDemoToolsPrompt = true;
 
@@ -131,12 +193,20 @@ public sealed partial class MainWindowViewModel
                 RefreshProfileItem(existing);
             }
         }
+    }
+
+    private void ApplyFollowedDemos(string directory, string? digest, bool automatic)
+    {
+        Settings.DemoToolsDigest = digest;
+        Settings.CachedDemoDirectory = directory;
+        Settings.CachedDemoFiles = DemoToolsService.Tools.Values
+            .Where(name => File.Exists(Path.Combine(directory, name))).ToArray();
 
         foreach (InjectionProfile profile in Settings.Profiles.Where(p => p.FollowSignedDemos))
         {
             var entries = FollowedDemos(profile).ToList();
             var paths = entries.Select(entry => Path.Combine(directory, Path.GetFileName(entry.Path))).ToList();
-            if (entries.Count == 0)
+            if (entries.Count == 0 || (automatic && IsProfileArmed(profile.Name)))
             {
                 continue;
             }
@@ -168,13 +238,6 @@ public sealed partial class MainWindowViewModel
 
             RefreshProfileItem(profile);
         }
-
-        SaveSettings();
-        bool hasLocksmith = File.Exists(Path.Combine(directory, DemoToolsService.Tools["locksmith"]));
-        _notifications.Show("Demo tools", hasLocksmith
-            ? "Installed the demo tools, including Locksmith."
-            : "Installed the demo tools. This HydraHook release does not include Locksmith yet.",
-            NotificationSeverity.Success);
     }
 
     private static List<DllEntrySetting> InstalledDemoEntries(string directory) =>

@@ -13,5 +13,6 @@ public interface ISettingsService
     ///     Writes <see cref="Current" /> atomically. Failures are logged and never thrown.
     /// </summary>
     /// <returns><see langword="true" /> when the file was written.</returns>
-    bool Save();
+    /// <param name="beforeWrite">Optional change to apply only after checking that the saved snapshot is still current.</param>
+    bool Save(Action? beforeWrite = null);
 }

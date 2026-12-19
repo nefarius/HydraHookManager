@@ -69,8 +69,7 @@ public partial class MainWindow : FluentWindow
 
         if (_profileToOpen is null)
         {
-            await _profilesPage.DownloadDemoToolsAsync(automatic: true);
-            await _viewModel.RestoreRememberedWatchAsync();
+            await _viewModel.RefreshDemosAndRestoreWatchAsync(() => _profilesPage.DownloadDemoToolsAsync(automatic: true));
         }
 
         if (!_viewModel.IsWatchArmed)

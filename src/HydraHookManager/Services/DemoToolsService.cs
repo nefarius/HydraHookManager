@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using HydraHookManager.Models;
 
 namespace HydraHookManager.Services;
@@ -128,7 +129,7 @@ public sealed class DemoToolsService(IHttpClientFactory clientFactory, IDllInspe
                 && (inspector.Inspect(path) is not { Status: DllFileStatus.Ok, Architecture: DllArchitecture.X64 }
                     || !verifySignature(path)))
             {
-                throw new InvalidDataException($"{name} is not a valid signed x64 DLL.");
+                throw new InvalidDataException($"{name} is not an x64 DLL signed by the trusted HydraHook publisher.");
             }
         }
 
@@ -138,6 +139,11 @@ public sealed class DemoToolsService(IHttpClientFactory clientFactory, IDllInspe
         }
     }
 
+    // Same public-key pin as the core compatibility catalog. Certificate renewal
+    // with the same key is allowed. Coordinate key rotation with the release pipeline.
+    internal static bool IsPublisherKey(byte[] key) =>
+        Convert.ToHexString(SHA256.HashData(key)) == "1AB2B262B3D9DE29FA2FBCFFF7E76A0A46EE787AFEB30AD41929EB89B1D7962E";
+
     private static unsafe bool HasValidSignature(string path)
     {
         // WINTRUST_ACTION_GENERIC_VERIFY_V2 checks the embedded Authenticode signature without displaying UI.
@@ -145,10 +151,57 @@ public sealed class DemoToolsService(IHttpClientFactory clientFactory, IDllInspe
         fixed (char* filePath = path)
         {
             TrustFile file = new() { Size = (uint)sizeof(TrustFile), Path = filePath };
-            TrustData data = new() { Size = (uint)sizeof(TrustData), UiChoice = 2, UnionChoice = 1, File = &file };
-            return WinVerifyTrust(nint.Zero, &policy, &data) == 0;
+            TrustData data = new() { Size = (uint)sizeof(TrustData), UiChoice = 2, UnionChoice = 1, File = &file, StateAction = 1 };
+            try
+            {
+                if (WinVerifyTrust(nint.Zero, &policy, &data) != 0 || data.StateData == 0)
+                {
+                    return false;
+                }
+
+                // Pin the signer Windows actually verified, not an arbitrary certificate in the file.
+                nint provider = WTHelperProvDataFromStateData(data.StateData);
+                nint signer = provider == 0 ? 0 : WTHelperGetProvSignerFromChain(provider, 0, 0, 0);
+                ProviderCertificate* leaf = signer == 0 ? null : WTHelperGetProvCertFromChain(signer, 0);
+                if (leaf == null || leaf->Context == 0)
+                {
+                    return false;
+                }
+
+                using X509Certificate2 certificate = new(leaf->Context);
+                return IsPublisherKey(certificate.GetPublicKey());
+            }
+            catch (CryptographicException)
+            {
+                return false;
+            }
+            finally
+            {
+                data.StateAction = 2;
+                WinVerifyTrust(nint.Zero, &policy, &data);
+            }
         }
     }
+
+    // First two fields of CRYPT_PROVIDER_CERT.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProviderCertificate
+    {
+        public uint Size;
+        public nint Context;
+    }
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern nint WTHelperProvDataFromStateData(nint state);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern nint WTHelperGetProvSignerFromChain(nint provider, uint index, int counterSigner, uint counterIndex);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern unsafe ProviderCertificate* WTHelperGetProvCertFromChain(nint signer, uint index);
 
     [StructLayout(LayoutKind.Sequential)]
     private unsafe struct TrustFile
