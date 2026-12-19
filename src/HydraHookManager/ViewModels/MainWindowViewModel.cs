@@ -1443,12 +1443,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return count;
     }
 
+    private void InvalidateModuleObservation(ProcessInstanceKey key)
+    {
+        // A minimized scan started during recovery may finish after the ledger update.
+        // Cancel its publication as well as discarding any already published result.
+        _watchPoll?.Cancel();
+        _scans.Remove(key);
+        _lastScanTicks.Remove(key);
+    }
+
     private void RememberInjection(ProcessInfo selected, IReadOnlyList<string> dlls, bool eject)
     {
         lock (_ledgerLock)
         {
-            _scans.Remove(selected.InstanceKey);
-            _lastScanTicks.Remove(selected.InstanceKey);
+            InvalidateModuleObservation(selected.InstanceKey);
             bool changed = eject
                 ? InjectionLedgerPolicy.RecordEject(_injectionState.Current.Entries, selected.Id, selected.CreationTime, dlls)
                 : InjectionLedgerPolicy.RecordInject(_injectionState.Current.Entries, selected.Id, selected.CreationTime, selected.ExePath, dlls);
@@ -1986,6 +1994,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 if (request.Kind == WatchRecoveryKind.Reinject)
                 {
                     RememberInjection(process, [request.DllPath], eject: false);
+                }
+                else
+                {
+                    InvalidateModuleObservation(process.InstanceKey);
                 }
 
                 StartModuleScan(forceAll: false, forceKey: process.InstanceKey);

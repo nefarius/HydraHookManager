@@ -12,13 +12,14 @@ public class ProfileManagementTests
     private readonly FakeProcessService _processes = new();
     private readonly FakeSettingsService _settings = new();
     private readonly FakeInjectorService _injector = new();
+    private readonly FakeInjectionStateService _ledger = new();
     private readonly FakeModuleScanner _scanner = new();
     private readonly FakeNotificationService _notifications = new();
     private readonly FakeDllInspector _dlls = new();
 
     private MainWindowViewModel CreateViewModel() => new(
         _processes, _injector, _settings, new FakeElevationService(), new FakeUpdateCheckService(),
-        _notifications, _scanner, new FakeInjectionStateService(), _dlls, new EngineStateService());
+        _notifications, _scanner, _ledger, _dlls, new EngineStateService());
 
     private ProcessInfo AddGame(int id, string path = Game, string? window = "Game")
     {
@@ -85,6 +86,56 @@ public class ProfileManagementTests
         await vm.RefreshIfIdleAsync();
         Assert.Equal(12, Assert.Single(_scanner.Calls).ProcessId);
         Assert.Single(_injector.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Recovery_discards_minimized_observations_before_restore(bool finishScanAfterRecovery)
+    {
+        var vm = await MinimizedWatchAsync();
+        AddGame(12);
+        await vm.RefreshIfIdleAsync();
+        Assert.Single(_injector.Calls);
+        await vm.RefreshIfIdleAsync(); // First missing observation starts the grace period.
+        var recovery = new TaskCompletionSource<InjectResult>();
+        _injector.InjectGate = recovery.Task;
+        await Task.Delay(WatchPolicy.RecoveryGraceMs + 100);
+        await vm.RefreshIfIdleAsync();
+        Assert.True(vm.IsOperationRunning);
+        Assert.Equal(2, _injector.Calls.Count);
+
+        await Task.Delay((int)ModuleInspectionPolicy.MonitorThrottleTicks + 100);
+        var scan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = scan.Task;
+        int previous = _scanner.Calls.Count;
+        Task poll = vm.RefreshIfIdleAsync();
+        Assert.Equal(previous + 1, _scanner.Calls.Count);
+        if (!finishScanAfterRecovery)
+        {
+            scan.SetResult();
+            await poll;
+        }
+
+        recovery.SetResult(_injector.Result);
+        for (int attempt = 0; vm.IsOperationRunning && attempt < 100; attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.False(vm.IsOperationRunning);
+        scan.TrySetResult();
+        await poll;
+
+        // Restore reconciles before the first fresh full scan finishes.
+        var fresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = fresh.Task;
+        vm.SetMinimized(false);
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_ledger.Current.Entries).ProcessId);
+        Assert.Equal(2, _injector.Calls.Count);
+        vm.SetMinimized(true);
+        fresh.SetResult();
     }
 
     [Theory]
