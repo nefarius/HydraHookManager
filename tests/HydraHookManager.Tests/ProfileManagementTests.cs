@@ -253,19 +253,31 @@ public class ProfileManagementTests
         var final = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _scanner.ScheduledScans.Enqueue(batch.Task);
         _scanner.ScheduledScans.Enqueue(final.Task);
+        var second = new TaskCompletionSource<ModuleScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (restore)
+        {
+            AddGame(13, window: null);
+            _scanner.ScheduledScans.Enqueue(second.Task);
             vm.SetMinimized(false);
+        }
         Task poll = vm.RefreshIfIdleAsync();
         Assert.True(vm.IsOperationRunning);
         if (restore)
-            Assert.Equal("D3D11", Assert.Single(vm.CurrentProcesses).GraphicsApi);
+            Assert.Equal("D3D11", vm.CurrentProcesses.Single(p => p.Id == 12).GraphicsApi);
         batch.SetResult(new ModuleScanResult(ProcessAccessState.Accessible, [], null));
         await poll;
         if (restore)
-            await WaitUntilAsync(() => vm.CurrentProcesses.Single().GraphicsApi is null);
+            await WaitUntilAsync(() => _scanner.ScheduledScans.Count == 0);
         final.SetResult(_scanner.Result);
         await WaitUntilAsync(() => !vm.IsOperationRunning);
         Assert.Empty(_injector.Calls);
+        if (restore)
+        {
+            // The first result must invalidate the delay before the batch publishes.
+            _scanner.ResultsByProcess[13] = new ModuleScanResult(ProcessAccessState.Accessible, [], "Vulkan");
+            second.SetResult(_scanner.ResultsByProcess[13]);
+            await WaitUntilAsync(() => vm.CurrentProcesses.Single(p => p.Id == 13).GraphicsApi == "Vulkan");
+        }
         await vm.RefreshIfIdleAsync();
         Assert.Empty(_injector.Calls);
         await Task.Delay(150);

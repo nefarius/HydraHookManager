@@ -1527,7 +1527,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private static void ResetDelayOnUnload(WatchSessionState? session, ProcessInstanceKey key, ModuleScanResult scan)
     {
-        // Invalidate the reservation at publication, even while a final check is in flight.
+        // Invalidate the reservation on observation, even while a final check is in flight.
         if (session?.Config.Trigger == WatchTrigger.WaitForDirect3D &&
             scan.AccessState == ProcessAccessState.Accessible && !WatchPolicy.HasDirect3DRuntime(scan.GraphicsApi))
         {
@@ -1654,11 +1654,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             List<(ProcessInstanceKey Key, ModuleScanResult Result)> results = [];
+            var session = _watchSession;
             foreach (ProcessInfo process in targets)
             {
                 token.ThrowIfCancellationRequested();
                 long started = Environment.TickCount64;
                 ModuleScanResult result = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime, token);
+                if (token.IsCancellationRequested || version != _scanVersion)
+                    return;
+
+                // Another target may block publication while the final check completes.
+                if (ReferenceEquals(session, _watchSession))
+                    ResetDelayOnUnload(session, process.InstanceKey, result);
                 results.Add((process.InstanceKey, result with { ObservedTicks = started }));
             }
 
@@ -1696,7 +1703,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         long now = Environment.TickCount64;
         foreach ((ProcessInstanceKey key, ModuleScanResult result) in results)
         {
-            ResetDelayOnUnload(_watchSession, key, result);
             _scans[key] = result;
             _lastScanTicks[key] = now;
         }
