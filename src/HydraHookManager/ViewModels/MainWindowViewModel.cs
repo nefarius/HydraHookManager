@@ -40,6 +40,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _refreshInFlight;
     private bool _minimized;
     private CancellationTokenSource? _watchPoll;
+    private CancellationTokenSource? _watchScan;
+    private IReadOnlyList<ProcessInfo> _watchCandidates = [];
     private int? _selectedProcessId;
     private long? _selectedProcessCreationTime;
     private string? _selectedExePath;
@@ -285,7 +287,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void CancelPendingWork()
     {
         _refreshCts?.Cancel();
-        _watchPoll?.Cancel();
+        CancelWatchPoll();
         _verificationPending = false;
         _scanCts?.Cancel();
     }
@@ -340,13 +342,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         else
         {
-            _watchPoll?.Cancel();
+            CancelWatchPoll();
             // The window requests a new snapshot on restore only for automatic refresh or a watch.
             if (_verificationPending && !IsAutoRefreshEnabled && !IsWatchArmed)
             {
                 StartModuleScan(forceAll: true, forceKey: null);
             }
         }
+    }
+
+    private void CancelWatchPoll()
+    {
+        _watchPoll?.Cancel();
+        _watchScan?.Cancel();
+        _watchCandidates = [];
     }
 
     private async Task PollWatchAsync()
@@ -373,31 +382,34 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 }
             }
 
-            var pending = WatchPolicy.FindScanTargetsForWatch(candidates, session);
-            foreach (ProcessInfo process in candidates)
+            // The timer can enumerate again while a previous module scan is awaiting
+            // another process. Keep a single scan batch and evaluate only the latest rows.
+            _watchCandidates = candidates;
+            foreach (var row in candidates)
             {
-                var key = process.InstanceKey;
-                bool managed = session.ManagedInstances.ContainsKey(key);
-                if (!pending.Contains(process) && !(managed &&
-                    (!_lastScanTicks.TryGetValue(key, out long last) ||
-                     Environment.TickCount64 - last >= ModuleInspectionPolicy.MonitorThrottleTicks)))
+                if (_scans.TryGetValue(row.InstanceKey, out var cached))
                 {
-                    continue;
+                    row.GraphicsApi = cached.AccessState == ProcessAccessState.Accessible ? cached.GraphicsApi : null;
                 }
-
-                long started = Environment.TickCount64;
-                var scan = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime, poll.Token);
-                poll.Token.ThrowIfCancellationRequested();
-                if (managed)
-                {
-                    _scans[key] = scan with { ObservedTicks = started };
-                    _lastScanTicks[key] = Environment.TickCount64;
-                }
-
-                process.GraphicsApi = scan.AccessState == ProcessAccessState.Accessible ? scan.GraphicsApi : null;
             }
 
-            ConsiderAutoInject(candidates);
+            if (_watchScan is not null)
+            {
+                ConsiderAutoInject(candidates, allowRecovery: false);
+                return;
+            }
+
+            _watchPoll = null;
+            _watchScan = poll;
+            Task inspection = ScanWatchCandidatesAsync(candidates, session, poll.Token);
+            if (!inspection.IsCompleted)
+            {
+                ConsiderAutoInject(candidates, allowRecovery: false);
+            }
+
+            await inspection;
+            poll.Token.ThrowIfCancellationRequested();
+            ConsiderAutoInject(_watchCandidates);
         }
         catch (OperationCanceledException) when (poll.IsCancellationRequested)
         {
@@ -409,7 +421,42 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         finally
         {
-            _watchPoll = null;
+            if (_watchPoll == poll)
+                _watchPoll = null;
+            if (_watchScan == poll)
+                _watchScan = null;
+        }
+    }
+
+    private async Task ScanWatchCandidatesAsync(IReadOnlyList<ProcessInfo> candidates, WatchSessionState session,
+        CancellationToken token)
+    {
+        var pending = WatchPolicy.FindScanTargetsForWatch(candidates, session);
+        foreach (ProcessInfo process in candidates)
+        {
+            var key = process.InstanceKey;
+            bool managed = session.ManagedInstances.ContainsKey(key);
+            if (!pending.Contains(process) && !(managed &&
+                (!_lastScanTicks.TryGetValue(key, out long last) ||
+                 Environment.TickCount64 - last >= ModuleInspectionPolicy.MonitorThrottleTicks)))
+            {
+                continue;
+            }
+
+            long started = Environment.TickCount64;
+            var scan = await _moduleScanner.ScanProcessAsync(process.Id, process.CreationTime, token);
+            token.ThrowIfCancellationRequested();
+            var current = _watchCandidates.FirstOrDefault(row => row.InstanceKey == key);
+            if (current is null)
+            {
+                continue;
+            }
+
+            // Full refresh reads this same instance-keyed observation on restore,
+            // so a pending Direct3D delay survives the transition.
+            _scans[key] = scan with { ObservedTicks = started };
+            _lastScanTicks[key] = Environment.TickCount64;
+            current.GraphicsApi = scan.AccessState == ProcessAccessState.Accessible ? scan.GraphicsApi : null;
         }
     }
 
@@ -599,7 +646,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void StopWatch()
     {
-        _watchPoll?.Cancel();
+        CancelWatchPoll();
         _armVersion++;
         _pendingArm = null;
         _watchSession = null;
@@ -825,7 +872,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private async Task RunRefreshAsync(bool userInitiated)
     {
-        _watchPoll?.Cancel();
+        CancelWatchPoll();
         CancellationTokenSource refreshCts;
         if (userInitiated)
         {
@@ -1455,7 +1502,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         // A minimized scan started during recovery may finish after the ledger update.
         // Cancel its publication as well as discarding any already published result.
-        _watchPoll?.Cancel();
+        CancelWatchPoll();
         _scans.Remove(key);
         _lastScanTicks.Remove(key);
     }
@@ -1848,7 +1895,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return $"Watching {name} {when}{delay}.";
     }
 
-    private void ConsiderAutoInject(IReadOnlyList<ProcessInfo>? candidates = null)
+    private void ConsiderAutoInject(IReadOnlyList<ProcessInfo>? candidates = null, bool allowRecovery = true)
     {
         WatchSessionState? session = _watchSession;
         if (session is null || IsOperationRunning)
@@ -1859,7 +1906,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ProcessInfo? ready = WatchPolicy.EvaluateTick(candidates ?? _processes, session, Environment.TickCount64);
         if (ready is null)
         {
-            ConsiderRecovery(candidates ?? _processes);
+            if (allowRecovery)
+                ConsiderRecovery(candidates ?? _processes);
             return;
         }
 

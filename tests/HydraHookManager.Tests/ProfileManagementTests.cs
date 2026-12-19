@@ -100,6 +100,62 @@ public class ProfileManagementTests
     }
 
     [Theory]
+    [InlineData(WatchTrigger.OnLaunch, true)]
+    [InlineData(WatchTrigger.WaitForWindow, false)]
+    public async Task Slow_monitor_does_not_block_another_launch(WatchTrigger trigger, bool sameTick)
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = trigger });
+        vm.SetMinimized(true);
+        AddGame(12);
+        await vm.RefreshIfIdleAsync();
+        Assert.Single(_injector.Calls);
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = gate.Task;
+        _scanner.HoldProcessId = 12;
+        if (sameTick)
+            AddGame(13);
+        Task monitoring = vm.RefreshIfIdleAsync();
+        if (!sameTick)
+        {
+            Assert.False(monitoring.IsCompleted);
+            AddGame(13);
+            await vm.RefreshIfIdleAsync();
+        }
+
+        Assert.Equal([12, 13], _injector.Calls.Select(call => call.ProcessId));
+        gate.SetResult();
+        await monitoring;
+    }
+
+    [Fact]
+    public async Task Restore_preserves_direct3d_delay_while_fresh_scan_is_pending()
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D, DelayMs = 100 });
+        vm.SetMinimized(true);
+        AddGame(12, window: null);
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_injector.Calls);
+        await Task.Delay(150);
+
+        // A full enumeration supplies a new row without the minimized graphics value.
+        _processes.Processes.Clear();
+        AddGame(12, window: null);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = gate.Task;
+        _scanner.HoldNextOnly = true;
+        vm.SetMinimized(false);
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+        gate.SetResult();
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Recovery_discards_minimized_observations_before_restore(bool finishScanAfterRecovery)
