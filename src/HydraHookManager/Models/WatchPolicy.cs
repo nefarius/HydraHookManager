@@ -513,7 +513,7 @@ public static class WatchPolicy
         return ModuleInspectionPolicy.NormalizeModulePath(path).Replace('/', '\\');
     }
 
-    private static string ExecutableKey(string value)
+    internal static string ExecutableKey(string value)
     {
         string name = Path.GetFileName(value.Trim());
         if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))

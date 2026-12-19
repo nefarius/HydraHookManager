@@ -21,6 +21,7 @@ public sealed record InspectorModuleRow(LoadedModuleInfo Module, string Tag, boo
 /// </summary>
 public static class ModuleInspectionPolicy
 {
+    public const long MonitorThrottleTicks = 1_500;
     public const long DefaultThrottleTicks = 5_000;
 
     public static string? DetectGraphicsApi(IEnumerable<LoadedModuleInfo> modules)
@@ -106,7 +107,7 @@ public static class ModuleInspectionPolicy
         ProcessInstanceKey? forceKey,
         IReadOnlySet<ProcessInstanceKey>? watchKeys = null,
         IReadOnlySet<ProcessInstanceKey>? monitorKeys = null,
-        long monitorThrottleTicks = 1_500)
+        long monitorThrottleTicks = MonitorThrottleTicks)
     {
         List<ProcessInfo> targets = [];
         foreach (ProcessInfo process in processes)

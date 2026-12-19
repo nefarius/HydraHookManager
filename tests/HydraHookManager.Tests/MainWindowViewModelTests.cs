@@ -1455,8 +1455,10 @@ public class MainWindowViewModelTests
         Assert.Empty(_injector.Calls);
     }
 
-    [Fact]
-    public async Task Watch_for_direct3d_scans_a_windowless_launch_and_injects_when_it_loads()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Watch_for_direct3d_scans_a_windowless_launch_and_injects_when_it_loads(bool minimized)
     {
         MainWindowViewModel viewModel = await CreateLoadedViewModelAsync();
         viewModel.AddDlls([@"C:\a.dll"]);
@@ -1475,7 +1477,8 @@ public class MainWindowViewModelTests
             [new LoadedModuleInfo("d3d11.dll", @"C:\Windows\System32\d3d11.dll", 0, 1)],
             "D3D11");
 
-        await viewModel.RefreshAsync();
+        viewModel.SetMinimized(minimized);
+        await viewModel.RefreshIfIdleAsync();
 
         Assert.Contains(_modules.Calls, call => call.ProcessId == 40);
         Assert.DoesNotContain(_modules.Calls, call => call.ProcessId == 42);
@@ -1763,6 +1766,19 @@ public class LoadedModulesViewModelTests
 
 public class ProcessServiceTests
 {
+    [Fact]
+    public async Task Watch_query_returns_only_same_name_candidates_with_real_identity()
+    {
+        ProcessService service = new(new FakeElevationService());
+        string path = Environment.ProcessPath!;
+        var rows = await service.GetWatchCandidatesAsync(new WatchConfig { Target = path }, CancellationToken.None);
+        Assert.Contains(rows, row => row.Id == Environment.ProcessId && row.CreationTime.HasValue &&
+            WatchPolicy.MatchesTarget(row, path));
+        Assert.All(rows, row => Assert.Equal(WatchPolicy.ExecutableKey(path), row.Name, ignoreCase: true));
+        Assert.Empty(await service.GetWatchCandidatesAsync(new WatchConfig { Target = Guid.NewGuid() + ".exe" },
+            CancellationToken.None));
+    }
+
     [Fact]
     public async Task Enumeration_includes_the_current_process_and_skips_the_idle_process()
     {

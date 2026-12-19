@@ -65,6 +65,7 @@ public partial class MainWindow : FluentWindow
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        _viewModel.SetMinimized(WindowState == WindowState.Minimized);
         RootNavigation.Navigate(typeof(ProcessesPage));
 
         if (_profileToOpen is null)
@@ -182,10 +183,11 @@ public partial class MainWindow : FluentWindow
     {
         WindowState previous = _lastWindowState;
         _lastWindowState = WindowState;
+        _viewModel.SetMinimized(WindowState == WindowState.Minimized);
         UpdateAutoRefreshTimer();
         if (previous == WindowState.Minimized
             && WindowState != WindowState.Minimized
-            && _viewModel.IsAutoRefreshEnabled)
+            && (_viewModel.IsAutoRefreshEnabled || _viewModel.IsWatchArmed))
         {
             await _viewModel.RefreshIfIdleAsync();
         }

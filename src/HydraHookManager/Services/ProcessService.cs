@@ -39,6 +39,11 @@ public sealed class ProcessService : IProcessService
         return Task.Run<IReadOnlyList<ProcessInfo>>(() => EnumerateProcesses(cancellationToken), cancellationToken);
     }
 
+    public Task<IReadOnlyList<ProcessInfo>> GetWatchCandidatesAsync(WatchConfig watch, CancellationToken cancellationToken)
+    {
+        return Task.Run(() => EnumerateProcesses(cancellationToken, watch), cancellationToken);
+    }
+
     public Task PopulateMissingIconsAsync(IReadOnlyList<ProcessInfo> processes, CancellationToken cancellationToken = default)
     {
         return Task.Run(() => PopulateMissingIcons(processes, cancellationToken), cancellationToken);
@@ -85,10 +90,11 @@ public sealed class ProcessService : IProcessService
         return PInvoke.SetForegroundWindow(window);
     }
 
-    private unsafe IReadOnlyList<ProcessInfo> EnumerateProcesses(CancellationToken cancellationToken)
+    private unsafe IReadOnlyList<ProcessInfo> EnumerateProcesses(CancellationToken cancellationToken, WatchConfig? watch = null)
     {
-        var windowTitles = CollectWindowTitles();
-        var processes = new List<ProcessInfo>(512);
+        var windowTitles = watch is null ? CollectWindowTitles() : null;
+        string? target = watch is null ? null : WatchPolicy.ExecutableKey(watch.Target);
+        var processes = new List<ProcessInfo>(watch is null ? 512 : 1);
         var seen = new HashSet<ProcessInstanceKey>();
         var snapshot = PInvoke.CreateToolhelp32Snapshot(CREATE_TOOLHELP_SNAPSHOT_FLAGS.TH32CS_SNAPPROCESS, 0);
         if (IsInvalid(snapshot))
@@ -115,7 +121,10 @@ public sealed class ProcessService : IProcessService
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var processId = entry.th32ProcessID;
-                if (processId != 0)
+                // Filter the Toolhelp snapshot before opening handles. The watch policy
+                // still checks the full path and instance identity before any action.
+                if (processId != 0 && (target is null ||
+                    string.Equals(ReadExeName(entry.szExeFile), target, StringComparison.OrdinalIgnoreCase)))
                 {
                     string? exePath = null;
                     var architecture = "Unknown";
@@ -137,7 +146,7 @@ public sealed class ProcessService : IProcessService
                             if (TryReadCreationTime(processHandle, out var created))
                                 creationTime = created;
 
-                            if (creationTime is long createdAt)
+                            if (watch is null && creationTime is long createdAt)
                             {
                                 var key = new ProcessInstanceKey(unchecked((int)processId), createdAt);
                                 seen.Add(key);
@@ -165,9 +174,12 @@ public sealed class ProcessService : IProcessService
                         }
                     }
 
-                    bool hasWindow = windowTitles.TryGetValue(processId, out var windowTitle);
+                    string? windowTitle = null;
+                    bool hasWindow = windowTitles is not null
+                        ? windowTitles.TryGetValue(processId, out windowTitle)
+                        : watch?.Trigger == WatchTrigger.WaitForWindow && !FindMainWindow(processId, requireTitle: false).IsNull;
                     ImageSource? icon = null;
-                    if (exePath is not null)
+                    if (watch is null && exePath is not null)
                         _iconCache.TryGetValue(exePath, out icon);
 
                     processes.Add(new ProcessInfo
@@ -199,6 +211,10 @@ public sealed class ProcessService : IProcessService
         {
             PInvoke.CloseHandle(snapshot);
         }
+
+        // Partial results say nothing about the lifetime of other cached processes.
+        if (watch is not null)
+            return processes;
 
         foreach (var key in _metadataCache.Keys)
         {
@@ -414,7 +430,7 @@ public sealed class ProcessService : IProcessService
         return titles;
     }
 
-    private static unsafe HWND FindMainWindow(uint processId)
+    private static unsafe HWND FindMainWindow(uint processId, bool requireTitle = true)
     {
         HWND found = HWND.Null;
 
@@ -431,7 +447,7 @@ public sealed class ProcessService : IProcessService
             }
 
             _ = PInvoke.GetWindowThreadProcessId(hwnd, out uint ownerId);
-            if (ownerId != processId || PInvoke.GetWindowTextLength(hwnd) <= 0)
+            if (ownerId != processId || (requireTitle && PInvoke.GetWindowTextLength(hwnd) <= 0))
             {
                 return true;
             }

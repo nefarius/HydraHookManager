@@ -28,6 +28,86 @@ public class ProfileManagementTests
         return process;
     }
 
+    private async Task<MainWindowViewModel> MinimizedWatchAsync()
+    {
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("Watch");
+        vm.SetSelectedProfileTarget(Game);
+        vm.AddProfileDlls([Dll]);
+        await vm.ArmSelectedProfileWatchCommand.ExecuteAsync(null);
+        vm.SetMinimized(true);
+        _scanner.Calls.Clear();
+        return vm;
+    }
+
+    [Fact]
+    public async Task Minimized_idle_ticks_skip_full_scans_and_restore_refreshes_the_list()
+    {
+        for (int id = 1; id <= 187; id++)
+        {
+            _processes.Processes.Add(TestData.Process(id, "helper", window: "Other"));
+        }
+
+        var vm = await MinimizedWatchAsync();
+        int calls = _processes.GetCalls;
+        int icons = _processes.IconCalls;
+        _processes.Processes.Clear();
+        for (int tick = 0; tick < 12; tick++)
+        {
+            await vm.RefreshIfIdleAsync();
+        }
+
+        Assert.Equal(12, _processes.WatchCalls);
+        Assert.Equal(calls, _processes.GetCalls);
+        Assert.Equal(icons, _processes.IconCalls);
+        Assert.Empty(_scanner.Calls);
+        Assert.Equal(187, vm.CurrentProcesses.Count);
+        vm.SetMinimized(false);
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(calls + 1, _processes.GetCalls);
+        Assert.Empty(vm.CurrentProcesses);
+    }
+
+    [Fact]
+    public async Task Minimized_watch_ignores_seeded_and_wrong_path_and_monitors_new_window()
+    {
+        AddGame(10);
+        var vm = await MinimizedWatchAsync();
+        AddGame(11, @"C:\Other\game.exe");
+        var game = AddGame(12, window: null);
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_injector.Calls);
+        Assert.Empty(_scanner.Calls);
+        game.HasWindow = true;
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+        _scanner.Calls.Clear();
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_scanner.Calls).ProcessId);
+        Assert.Single(_injector.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restore_or_disarm_cancels_pending_poll(bool restore)
+    {
+        var vm = await MinimizedWatchAsync();
+        AddGame(20);
+        TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _processes.Hold = gate.Task;
+        Task pending = vm.RefreshIfIdleAsync();
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(1, _processes.WatchCalls);
+        if (restore)
+            vm.SetMinimized(false);
+        else
+            vm.DisarmWatch();
+        gate.SetResult();
+        await pending;
+        Assert.Empty(_injector.Calls);
+    }
+
     [Fact]
     public async Task Inject_into_running_target_loads_only_the_profile_dlls()
     {
