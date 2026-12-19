@@ -41,6 +41,17 @@ public class ProfileManagementTests
         return vm;
     }
 
+    [Theory]
+    [InlineData("game.exe", "game.exe", null)]
+    [InlineData("game.exe.exe", "game.exe", @"C:\Games\game.exe.exe")]
+    public void Minimized_prefilter_retains_both_filename_matches(string target, string displayName, string? path)
+    {
+        var row = TestData.Process(42, displayName, exePath: path);
+        Assert.True(WatchPolicy.MatchesTarget(row, target));
+        Assert.True(ProcessService.MayMatchWatch(displayName, WatchPolicy.ExecutableKey(target)));
+        Assert.False(ProcessService.MayMatchWatch("unrelated", WatchPolicy.ExecutableKey(target)));
+    }
+
     [Fact]
     public async Task Minimized_idle_ticks_skip_full_scans_and_restore_refreshes_the_list()
     {

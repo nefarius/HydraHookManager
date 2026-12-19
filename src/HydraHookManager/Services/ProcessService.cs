@@ -124,7 +124,7 @@ public sealed class ProcessService : IProcessService
                 // Filter the Toolhelp snapshot before opening handles. The watch policy
                 // still checks the full path and instance identity before any action.
                 if (processId != 0 && (target is null ||
-                    string.Equals(ReadExeName(entry.szExeFile), target, StringComparison.OrdinalIgnoreCase)))
+                    MayMatchWatch(ReadExeName(entry.szExeFile), target)))
                 {
                     string? exePath = null;
                     var architecture = "Unknown";
@@ -492,6 +492,12 @@ public sealed class ProcessService : IProcessService
 
         return isWow64 ? "32-bit" : "64-bit";
     }
+
+    // ReadExeName strips one suffix. When the path is unavailable WatchPolicy
+    // normalizes that display name again, including names such as game.exe.exe.
+    internal static bool MayMatchWatch(string displayName, string targetKey) =>
+        string.Equals(displayName, targetKey, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(WatchPolicy.ExecutableKey(displayName), targetKey, StringComparison.OrdinalIgnoreCase);
 
     private static string ReadExeName(__char_260 exeFile)
     {
