@@ -397,17 +397,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             // The timer can enumerate again while a previous module scan is awaiting
             // another process. Keep a single scan batch and evaluate only the latest rows.
             _watchCandidates = candidates;
-            foreach (var row in candidates)
-            {
-                if (_scans.TryGetValue(row.InstanceKey, out var cached))
-                {
-                    row.GraphicsApi = cached.AccessState == ProcessAccessState.Accessible ? cached.GraphicsApi : null;
-                }
-            }
-
             if (_watchScan is not null)
             {
-                ConsiderAutoInject(candidates, allowRecovery: false);
+                ConsiderAutoInject(candidates, inspectionPending: true);
                 return;
             }
 
@@ -416,7 +408,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Task inspection = ScanWatchCandidatesAsync(candidates, session, poll.Token);
             if (!inspection.IsCompleted)
             {
-                ConsiderAutoInject(candidates, allowRecovery: false);
+                ConsiderAutoInject(candidates, inspectionPending: true);
             }
 
             await inspection;
@@ -464,10 +456,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 continue;
             }
 
-            // Full refresh reads this same instance-keyed observation on restore,
-            // so a pending Direct3D delay survives the transition.
-            _scans[key] = scan with { ObservedTicks = started };
-            _lastScanTicks[key] = Environment.TickCount64;
+            // Pending launches retain only their delay in WatchSessionState. Their
+            // module inventories must never be used to reconcile the ledger.
+            if (managed)
+            {
+                _scans[key] = scan with { ObservedTicks = started };
+                _lastScanTicks[key] = Environment.TickCount64;
+            }
+
             current.GraphicsApi = scan.AccessState == ProcessAccessState.Accessible ? scan.GraphicsApi : null;
         }
     }
@@ -934,7 +930,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ApplyLedgerAndMarks();
             PublishView(sameSnapshot: false);
             StartModuleScan(forceAll: userInitiated, forceKey: null);
-            ConsiderAutoInject();
+            ConsiderAutoInject(inspectionPending: _scanInFlight);
             if (version == _refreshVersion)
             {
                 TryCompletePendingArm();
@@ -1913,7 +1909,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return $"Watching {name} {when}{delay}.";
     }
 
-    private void ConsiderAutoInject(IReadOnlyList<ProcessInfo>? candidates = null, bool allowRecovery = true)
+    private void ConsiderAutoInject(IReadOnlyList<ProcessInfo>? candidates = null, bool inspectionPending = false)
     {
         WatchSessionState? session = _watchSession;
         if (session is null || IsOperationRunning)
@@ -1921,10 +1917,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        ProcessInfo? ready = WatchPolicy.EvaluateTick(candidates ?? _processes, session, Environment.TickCount64);
+        ProcessInfo? ready = WatchPolicy.EvaluateTick(candidates ?? _processes, session, Environment.TickCount64, inspectionPending);
         if (ready is null)
         {
-            if (allowRecovery)
+            if (!inspectionPending)
                 ConsiderRecovery(candidates ?? _processes);
             return;
         }
@@ -2188,6 +2184,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        // A prior positive scan can preserve the delay, but only this last
+        // inspection can confirm the runtime is still present before dispatch.
+        if (automatic && session?.Config.Trigger == WatchTrigger.WaitForDirect3D &&
+            (scan.AccessState != ProcessAccessState.Accessible || !WatchPolicy.HasDirect3DRuntime(scan.GraphicsApi)))
+        {
+            session.HandledInstances.Remove(process.InstanceKey);
+            session.ReadySinceTicks.Remove(process.InstanceKey);
+            process.GraphicsApi = null;
+            InvalidateModuleObservation(process.InstanceKey);
+            return;
+        }
+
         if (scan.AccessState != ProcessAccessState.Accessible)
         {
             Report("Could not verify the running process. Refresh and try again.",
@@ -2314,6 +2322,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (session is not null && managed.Count > 0)
         {
             session.HandledInstances.Add(process.InstanceKey);
+            if (already.Count > 0)
+            {
+                InvalidateModuleObservation(process.InstanceKey);
+            }
+
             WatchPolicy.RememberManagedInjection(session, process, managed);
         }
 

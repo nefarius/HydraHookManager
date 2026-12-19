@@ -155,6 +155,74 @@ public class ProfileManagementTests
         gate.SetResult();
     }
 
+    [Fact]
+    public async Task Direct3d_unload_during_delay_requires_fresh_readiness_before_retry()
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D, DelayMs = 100 });
+        vm.SetMinimized(true);
+        AddGame(12, window: null);
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        await vm.RefreshIfIdleAsync();
+        await Task.Delay(150);
+
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], null);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = gate.Task;
+        _scanner.HoldNextOnly = true;
+        Task pending = vm.RefreshIfIdleAsync();
+        gate.SetResult();
+        await pending;
+        Assert.Empty(_injector.Calls);
+
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], "D3D11");
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_injector.Calls);
+        await Task.Delay(150);
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_injector.Calls).ProcessId);
+    }
+
+    [Fact]
+    public async Task Pending_minimized_inventory_cannot_create_a_ledger_entry_on_restore()
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D });
+        vm.SetMinimized(true);
+        AddGame(12);
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("HydraHook-FPS.dll", Dll, 0x1000, 4096)], null);
+        await vm.RefreshIfIdleAsync();
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scanner.Hold = gate.Task;
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible, [], null);
+        vm.SetMinimized(false);
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_ledger.Current.Entries);
+        vm.CancelPendingWork();
+        gate.SetResult();
+    }
+
+    [Fact]
+    public async Task Adopted_dll_is_monitored_immediately_after_minimized_launch()
+    {
+        var vm = CreateViewModel();
+        vm.AddDlls([Dll]);
+        vm.ArmWatch(new WatchConfig { Target = Game, Trigger = WatchTrigger.WaitForDirect3D });
+        vm.SetMinimized(true);
+        AddGame(12);
+        _scanner.Result = new ModuleScanResult(ProcessAccessState.Accessible,
+            [new LoadedModuleInfo("HydraHook-FPS.dll", Dll, 0x1000, 4096)], "D3D11");
+        await vm.RefreshIfIdleAsync();
+        Assert.Empty(_injector.Calls);
+        _scanner.Calls.Clear();
+        await vm.RefreshIfIdleAsync();
+        Assert.Equal(12, Assert.Single(_scanner.Calls).ProcessId);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
