@@ -112,7 +112,7 @@ public sealed partial class MainWindowViewModel
     internal async Task RefreshDemosAndRestoreWatchAsync(Func<Task> refresh)
     {
         var remembered = Settings.Profiles.FirstOrDefault(p => p.RememberAutoLoad);
-        if (remembered is not null && !FollowedDemos(remembered).Any())
+        if (remembered is not null && !FollowedDemos(remembered).Any() && HasFollowedDemos)
         {
             await RestoreRememberedWatchAsync();
             await refresh();
