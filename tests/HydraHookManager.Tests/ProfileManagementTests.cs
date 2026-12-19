@@ -412,6 +412,72 @@ public class ProfileManagementTests
     }
 
     [Fact]
+    public async Task Followed_G1_profile_restores_with_updated_Locksmith_and_preserves_custom_rows()
+    {
+        const string old = @"C:\Previous\HydraHook-Locksmith.dll";
+        const string custom = @"C:\Mods\Other.dll";
+        InjectionProfile profile = new()
+        {
+            Name = "G1",
+            Dlls = [new() { Path = old }, new() { Path = custom, IsChecked = false }],
+            Watch = new WatchConfig { Target = Game },
+            RememberAutoLoad = true
+        };
+        InjectionProfile pinned = new() { Name = "Pinned", Dlls = [new() { Path = old }] };
+        _settings.Current.Profiles = [profile, pinned];
+        _settings.Current.ActiveProfileName = profile.Name;
+        MainWindowViewModel vm = CreateViewModel();
+        Assert.False(vm.HasFollowedDemos);
+        vm.SelectedProfileFollowSignedDemos = true;
+        Assert.True(vm.HasFollowedDemos);
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, "HydraHook-Locksmith.dll");
+            File.WriteAllBytes(path, [0]);
+            vm.RegisterDemoTools(directory.FullName, "current");
+            Assert.Equal(path, vm.ProfileDllItems[0].Path);
+            Assert.Equal(custom, vm.ProfileDllItems[1].Path);
+            Assert.False(vm.ProfileDllItems[1].IsChecked);
+            Assert.Equal(old, pinned.Dlls[0].Path);
+            Assert.False(vm.NeedsDemoDownload("current"));
+            Assert.True(vm.NeedsDemoDownload("new"));
+            Assert.True(profile.RememberAutoLoad);
+            await vm.RestoreRememberedWatchAsync();
+            AddGame(15);
+            await vm.RefreshAsync();
+            Assert.Equal([path], Assert.Single(_injector.Calls).Dlls);
+            File.Delete(path);
+            Assert.True(vm.NeedsDemoDownload("current"));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Missing_sample_keeps_the_entire_profile_on_the_previous_release()
+    {
+        MainWindowViewModel vm = CreateViewModel();
+        vm.CreateProfile("Mixed");
+        string[] old = [Dll, @"C:\Tools\HydraHook-Audio.dll"];
+        vm.AddProfileDlls(old);
+        vm.SelectedProfileFollowSignedDemos = true;
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            File.WriteAllBytes(Path.Combine(directory.FullName, "HydraHook-FPS.dll"), [0]);
+            vm.RegisterDemoTools(directory.FullName, "partial");
+            Assert.Equal(old, vm.ProfileDllItems.Select(item => item.Path));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Re_registering_demo_tools_stops_that_profile_watch()
     {
         DirectoryInfo first = Directory.CreateTempSubdirectory();

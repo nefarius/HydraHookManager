@@ -60,7 +60,7 @@ internal sealed class PortableProfile
 
         if (profile.Version != 1 || string.IsNullOrWhiteSpace(profile.Name)
             || profile.Name.Length > 80 || profile.Name.Any(char.IsControl)
-            || profile.Tools is null || profile.Tools.Length is < 1 or > 5
+            || profile.Tools is null || profile.Tools.Length is < 1 or > 6
             || profile.Tools.Any(tool => tool is null || !DemoToolsService.Tools.ContainsKey(tool))
             || profile.Tools.Distinct(StringComparer.OrdinalIgnoreCase).Count() != profile.Tools.Length)
         {

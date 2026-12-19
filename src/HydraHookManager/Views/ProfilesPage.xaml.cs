@@ -138,21 +138,34 @@ public partial class ProfilesPage : Page
         await DownloadDemoToolsAsync();
     }
 
-    internal async Task DownloadDemoToolsAsync()
+    internal async Task DownloadDemoToolsAsync(bool automatic = false)
     {
-        if (_downloadingDemoTools)
+        if (_downloadingDemoTools || (automatic && !_viewModel.HasFollowedDemos))
         {
             return;
         }
 
         _downloadingDemoTools = true;
         DemoToolsButton.IsEnabled = false;
-        _notifications.Show("Demo tools", "Downloading the official HydraHook samples…", NotificationSeverity.Info);
         try
         {
-            _viewModel.RegisterDemoTools(await _demoTools.DownloadAsync());
+            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(automatic ? 20 : 120));
+            string? expected = null;
+            if (automatic)
+            {
+                expected = await _demoTools.LatestDigestAsync(timeout.Token);
+                if (!_viewModel.NeedsDemoDownload(expected))
+                {
+                    return;
+                }
+            }
+
+            _notifications.Show("Demo tools", "Downloading the official HydraHook samples…", NotificationSeverity.Info);
+            var install = await _demoTools.DownloadAsync(expected, timeout.Token);
+            _viewModel.RegisterDemoTools(install.Directory, install.Digest);
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException or InvalidDataException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException
+            or OperationCanceledException or InvalidDataException or JsonException)
         {
             _notifications.Show("Demo tools download failed", ex.Message, NotificationSeverity.Error);
         }

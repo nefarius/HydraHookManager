@@ -24,6 +24,8 @@ public sealed class AppSettings
 
     public string? DemoToolsPath { get; set; }
 
+    public string? DemoToolsDigest { get; set; }
+
     public bool DismissedDemoToolsPrompt { get; set; }
 
     public double? DllPaneHeight { get; set; }

@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
+using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using HydraHookManager.Models;
@@ -19,10 +20,30 @@ public sealed class DemoToolsService(IHttpClientFactory clientFactory, IDllInspe
         ["fps"] = "HydraHook-FPS.dll",
         ["directxtk"] = "HydraHook-DirectXTK.dll",
         ["opencv"] = "HydraHook-OpenCV.dll",
+        ["audio"] = "HydraHook-Audio.dll",
         ["locksmith"] = "HydraHook-Locksmith.dll"
     };
 
-    public async Task<string> DownloadAsync(CancellationToken cancellationToken = default)
+    private sealed record Release(Asset[]? Assets);
+    private sealed record Asset(string? Name, string? Digest);
+
+    public async Task<string> LatestDigestAsync(CancellationToken cancellationToken)
+    {
+        using HttpClient client = clientFactory.CreateClient(GitHubUpdateCheckService.ClientName);
+        Release? release = await client.GetFromJsonAsync<Release>(
+            "repos/nefarius/HydraHook/releases/latest", cancellationToken).ConfigureAwait(false);
+        string? digest = release?.Assets?.FirstOrDefault(asset => asset?.Name == "HydraHook-x64.zip")?.Digest;
+        if (digest is not { Length: 71 } || !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+            || !digest[7..].All(Uri.IsHexDigit))
+        {
+            throw new InvalidDataException("Missing SHA-256 for the latest HydraHook x64 release.");
+        }
+
+        return digest[7..].ToUpperInvariant();
+    }
+
+    public async Task<(string Directory, string Digest)> DownloadAsync(
+        string? expectedDigest = null, CancellationToken cancellationToken = default)
     {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(2));
@@ -36,6 +57,12 @@ public sealed class DemoToolsService(IHttpClientFactory clientFactory, IDllInspe
         }
 
         byte[] bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
+        string digest = Convert.ToHexString(SHA256.HashData(bytes));
+        if (expectedDigest is not null && digest != expectedDigest)
+        {
+            throw new InvalidDataException("HydraHook release archive hash mismatch.");
+        }
+
         string staging = Path.Combine(AppPaths.DataDirectory, "DemoTools", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
         try
@@ -43,7 +70,7 @@ public sealed class DemoToolsService(IHttpClientFactory clientFactory, IDllInspe
             using MemoryStream archive = new(bytes, writable: false);
             ExtractTools(archive, staging, inspector, HasValidSignature, timeout.Token);
             // Each install has its own path so an update cannot replace a loaded DLL.
-            return staging;
+            return (staging, digest);
         }
         catch
         {
@@ -105,7 +132,7 @@ public sealed class DemoToolsService(IHttpClientFactory clientFactory, IDllInspe
             }
         }
 
-        if (expected.Any(name => name != Tools["locksmith"] && !seen.Contains(name)))
+        if (expected.Any(name => name != Tools["locksmith"] && name != Tools["audio"] && !seen.Contains(name)))
         {
             throw new InvalidDataException("The HydraHook release is missing required demo tools.");
         }

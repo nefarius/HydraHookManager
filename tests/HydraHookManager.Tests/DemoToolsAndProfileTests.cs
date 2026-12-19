@@ -25,6 +25,7 @@ public class DemoToolsAndProfileTests
             data.Position = 0;
             DemoToolsService.ExtractTools(data, directory.FullName, new FakeDllInspector(), _ => true);
             Assert.Equal(includeLocksmith, File.Exists(Path.Combine(directory.FullName, "HydraHook-Locksmith.dll")));
+            Assert.Equal(includeLocksmith, File.Exists(Path.Combine(directory.FullName, "HydraHook-Audio.dll")));
             Assert.False(File.Exists(escaped));
         }
         finally
@@ -166,7 +167,7 @@ public class DemoToolsAndProfileTests
         {
             foreach (string name in DemoToolsService.Tools.Values.Append("HydraHook.dll").Append("Arial.spritefont"))
             {
-                if (!includeLocksmith && name == "HydraHook-Locksmith.dll")
+                if (!includeLocksmith && name is "HydraHook-Locksmith.dll" or "HydraHook-Audio.dll")
                 {
                     continue;
                 }

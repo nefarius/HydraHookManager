@@ -37,6 +37,8 @@ public sealed class InjectionProfile
 
     public WatchConfig? Watch { get; set; }
 
+    public bool FollowSignedDemos { get; set; }
+
     public bool RememberAutoLoad { get; set; }
 }
 

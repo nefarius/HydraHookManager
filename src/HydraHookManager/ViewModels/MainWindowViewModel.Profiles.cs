@@ -34,6 +34,22 @@ public sealed partial class MainWindowViewModel
         set => SelectProfileByName(value);
     }
 
+    public bool SelectedProfileFollowSignedDemos
+    {
+        get => SelectedProfileItem?.Profile.FollowSignedDemos ?? false;
+        set
+        {
+            if (SelectedProfileItem?.Profile is not { } profile || value == profile.FollowSignedDemos)
+            {
+                return;
+            }
+
+            profile.FollowSignedDemos = value;
+            OnPropertyChanged();
+            SaveSettings();
+        }
+    }
+
     public bool SelectedProfileRememberAutoLoad
     {
         get => SelectedProfileItem?.Profile.RememberAutoLoad ?? false;
@@ -56,9 +72,24 @@ public sealed partial class MainWindowViewModel
         SaveSettings();
     }
 
-    internal void RegisterDemoTools(string directory)
+    private static IEnumerable<DllEntrySetting> FollowedDemos(InjectionProfile profile) =>
+        profile.FollowSignedDemos
+            ? profile.Dlls.Where(entry => DemoToolsService.Tools.Values.Contains(
+                Path.GetFileName(entry.Path), StringComparer.OrdinalIgnoreCase))
+            : [];
+
+    internal bool HasFollowedDemos => Settings.Profiles.SelectMany(FollowedDemos).Any();
+
+    internal bool NeedsDemoDownload(string digest) =>
+        Settings.DemoToolsDigest != digest || Settings.DemoToolsPath is not string directory ||
+        Settings.Profiles.SelectMany(FollowedDemos).Any(entry =>
+            !ModuleInspectionPolicy.SameModulePath(entry.Path, Path.Combine(directory, Path.GetFileName(entry.Path))) ||
+            !File.Exists(entry.Path));
+
+    internal void RegisterDemoTools(string directory, string? digest = null)
     {
         string? previousDirectory = Settings.DemoToolsPath;
+        Settings.DemoToolsDigest = digest;
         Settings.DemoToolsPath = directory;
         Settings.DismissedDemoToolsPrompt = true;
 
@@ -74,7 +105,7 @@ public sealed partial class MainWindowViewModel
                 SelectProfileByName(profileName);
             }
         }
-        else if (previousDirectory is not null && existing.Dlls.All(entry =>
+        else if (!existing.FollowSignedDemos && !existing.RememberAutoLoad && previousDirectory is not null && existing.Dlls.All(entry =>
                      ModuleInspectionPolicy.SameModulePath(entry.Path, Path.Combine(previousDirectory, Path.GetFileName(entry.Path)))))
         {
             var checkedTools = existing.Dlls.Where(entry => entry.IsChecked)
@@ -99,6 +130,43 @@ public sealed partial class MainWindowViewModel
             {
                 RefreshProfileItem(existing);
             }
+        }
+
+        foreach (InjectionProfile profile in Settings.Profiles.Where(p => p.FollowSignedDemos))
+        {
+            var entries = FollowedDemos(profile).ToList();
+            var paths = entries.Select(entry => Path.Combine(directory, Path.GetFileName(entry.Path))).ToList();
+            if (entries.Count == 0)
+            {
+                continue;
+            }
+
+            // Never merge duplicate rows or partially update a profile across releases.
+            if (paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != entries.Count || !paths.All(File.Exists))
+            {
+                _notifications.Show("Demo tools", $"Kept the previous paths for {profile.Name}. Check for missing or duplicate tools.",
+                    NotificationSeverity.Warning);
+                continue;
+            }
+
+            if (IsProfileArmed(profile.Name))
+            {
+                StopWatch();
+                _notifications.Show("Demo tools", $"Stopped the watch for {profile.Name}. Re-arm it to use the update.",
+                    NotificationSeverity.Warning);
+            }
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                entries[i].Path = paths[i];
+            }
+
+            if (SelectedProfileItem?.Profile == profile)
+            {
+                LoadProfileEditor(profile);
+            }
+
+            RefreshProfileItem(profile);
         }
 
         SaveSettings();
@@ -602,6 +670,7 @@ public sealed partial class MainWindowViewModel
         }
 
         OnPropertyChanged(nameof(HasSelectedProfile));
+        OnPropertyChanged(nameof(SelectedProfileFollowSignedDemos));
         OnPropertyChanged(nameof(ActiveProfileName));
         OnPropertyChanged(nameof(SelectedProfileRememberAutoLoad));
         OnPropertyChanged(nameof(IsSelectedProfileWatched));
