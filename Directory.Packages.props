@@ -7,7 +7,7 @@
     <!-- Shared tooling (applied via Directory.Build.props) -->
     <PackageVersion Include="MinVer" Version="8.0.0" />
     <!-- App -->
-    <PackageVersion Include="CliWrap" Version="3.10.5" />
+    <PackageVersion Include="CliWrap" Version="3.12.0" />
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
     <PackageVersion Include="System.Text.Json" Version="11.0.1" />
